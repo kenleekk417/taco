@@ -1,0 +1,49 @@
+# 2026-12-03_r9_r3_fixes (R3): reruns of #155's two failed jobs, and why decoding runs slower under tools.
+# Night of 12/02. Same main cell as #155 where a job says "main cell": 4 sessions on build_c_heavy, 30 s
+# apart, budget 6300 MiB, --cache_size 16, cpu_infer 8, 3 repeats. In order of need:
+#   1-3.  one CPU MoE layer next to the trace's real tools (bench/expert_under_tools.py). #155's eut_apart
+#         asked for 7 expert threads on the 4 CPUs left by 8 tool cores and stopped at once. Now: shared
+#         and apart at 3 threads (8 tool cores, 2 for the experts), and apart at 7 threads with 4 tool
+#         cores (same threads as #155's eut_shared). The repo copies go to mktemp, not JOB_DIR.
+#   4-5.  which resource slows the decoding (main) thread: one session, decoding pinned on CPU 9, our
+#         other threads on 0-4,20-24, and one stressor (bench/host_stress.c) at a time
+#         (configs/host_contention.yaml): on CPU 9 itself (time sharing), on its hyperthread 29 (SMT),
+#         or on other cores 5-8,25-28 as spin (clock only), llc (L3) or stream (memory bandwidth).
+#         No perf counters needed (the server does not allow them). Each job first prints what each
+#         stressor does here (GB/s, ns per read) into its output.
+#   6.    Nsight timeline of the main cell under TACO, captured by the driver from the first tool_start
+#         to that session's next turn_end (--cuda_profile_window first_tool; #155's fixed delay missed
+#         the decode). The .nsys-rep and full traces stay on the server (timeline_raw.txt says where).
+#   7-10. where the decode experts run, with and without tools (tool_slowdown.py, one session,
+#         cpu_infer 8, no tool / make -j / stress-ng --vm at 4 and all cores, 3 rounds):
+#           graph_off    HybriMoE's split (HSS), no CUDA graph: today's engine
+#           experts_gpu  every decode expert on the GPU (uncached ones loaded first), no CUDA graph
+#           experts_cpu  every decode expert on the CPU, no CUDA graph
+#           graph_on     --use_cuda_graph: ktransformers' graph path, which sends every routed expert
+#                        to the CPU and skips HSS and the cache (scripts/setup_hybrimoe.md item 12)
+#         HSS against all-GPU and all-CPU under tools says whether its CPU share helps or hurts when a
+#         tool runs; graph_on against experts_cpu is the CUDA graph alone (same placement), i.e. how
+#         much of a token is launch and Python overhead outside the experts. graph_on is NOT HSS with
+#         a graph: HSS and the cache cannot be captured. Exploratory: experts_cpu and graph_on have
+#         never run on this machine and may fail.
+#   11-13. SMT in the main cell: static_4 with --smt_probe (per step: its CPU, the sibling's load, ours
+#         or a tool's), then the same with decoding pinned on CPU 9, the sibling usable by others
+#         (pin_shared) or kept free (pin_free). Lowest priority: jobs 4-5 test SMT on one session.
+# Expected about 7 h (eut 15 min each, host contention 25 min each, timeline 25 min, placement 15 min
+# each, driver jobs 80 min each); at most 10 h 15 min. If the night is short, 11-13 can wait.
+commit 1c4c88f5edadcf0177bc68f59b29b9464e4be65a
+env MACHINE_CONFIG=r5
+
+eut_shared_t3   | 30m | T=$(mktemp -d) && cp -r bench/toy_repos/c_build $T/c_build && bash bench/expert_under_tools.sh --repo $T/c_build --csv $JOB_DIR/expert_under_tools.csv --placement shared --expert-threads 3 --rounds 3; rc=$?; rm -rf $T; exit $rc
+eut_apart_t3    | 30m | T=$(mktemp -d) && cp -r bench/toy_repos/c_build $T/c_build && bash bench/expert_under_tools.sh --repo $T/c_build --csv $JOB_DIR/expert_under_tools.csv --placement apart --tool-cores 8 --expert-threads 3 --rounds 3; rc=$?; rm -rf $T; exit $rc
+eut_apart_tc4   | 30m | T=$(mktemp -d) && cp -r bench/toy_repos/c_build $T/c_build && bash bench/expert_under_tools.sh --repo $T/c_build --csv $JOB_DIR/expert_under_tools.csv --placement apart --tool-cores 4 --expert-threads 7 --rounds 3; rc=$?; rm -rf $T; exit $rc
+hc_local        | 40m | gcc -O2 -pthread -o bench/host_stress bench/host_stress.c && for m in spin llc stream; do taskset -c 29 bench/host_stress $m 1 3; done && TOOL_CORES="9 29" bash bench/tool_slowdown.sh --config configs/host_contention.yaml --levels 1 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --cpu_infer 2 && cp results/*_tool_slowdown*.csv $JOB_DIR/
+hc_remote       | 40m | gcc -O2 -pthread -o bench/host_stress bench/host_stress.c && for m in spin llc stream; do taskset -c 5-8,25-28 bench/host_stress $m 4 3; taskset -c 5-8,25-28 bench/host_stress $m 8 3; done && TOOL_CORES="5-8,25-28" bash bench/tool_slowdown.sh --config configs/host_contention.yaml --levels 4,8 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --cpu_infer 2 && cp results/*_tool_slowdown*.csv $JOB_DIR/
+nsys_timeline   | 40m | bash bench/nsys_decode.sh timeline $JOB_DIR bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --phase_times --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "nsys timeline s4" --log $JOB_DIR/events_timeline.jsonl
+graph_off       | 30m | bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 && cp results/*_tool_slowdown*.csv $JOB_DIR/
+experts_gpu     | 30m | bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --experts gpu && cp results/*_tool_slowdown*.csv $JOB_DIR/
+experts_cpu     | 30m | bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --experts cpu && cp results/*_tool_slowdown*.csv $JOB_DIR/
+graph_on        | 30m | bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --use_cuda_graph && cp results/*_tool_slowdown*.csv $JOB_DIR/
+smt_probe_4     | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --policy static --phase_times --smt_probe --tag "smt probe static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+pin_shared_4    | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --policy static --phase_times --smt_probe --pin_decode 9 --tag "pin9 shared static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+pin_free_4      | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --policy static --phase_times --smt_probe --pin_decode 9 --reserve_sibling --tag "pin9 free static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

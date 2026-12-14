@@ -1,0 +1,20 @@
+# 2026-12-05 (the night of 12/04): do the whole-step CUDA graphs decode the same tokens as eager decoding with
+# the same expert placement? (R3; R5's question on #69 about 2026-12-04_r9_r3_graph's graph_tokens.)
+# The golden tokens come from HSS, which runs most decode experts with the GPU's Marlin kernel; a graph runs
+# every routed expert with the CPU's llamafile kernel. Comparing the graph with golden mixes two changes, so
+# every check below compares runs with the same placement, and differ only in the graph:
+#   gt_tokens       generate_tokens.py (ktransformers' runner, one session, 10 golden prompts x 128 tokens):
+#                   eager HSS, eager all-CPU, all-CPU + --use_cuda_graph. Prints three comparisons:
+#                   all-CPU vs graph (the check), HSS vs all-CPU (what placement alone changes),
+#                   golden vs HSS (reference: same code as golden, this server)
+#   eng_golden      the engine (driver's backend), each prompt a new session: --experts cpu vs --experts cpu --full_graph
+#   eng_interleave  the engine, 10 sessions taking turns: turn 1 of all, then turn 2 of all; same two runs.
+#                   Checks that a session's graph stays right while other sessions use the model in between.
+# A comparison prints per-prompt match and the first differing token; the jobs do not fail on a mismatch.
+# Expected about 1 h 15 min (six model loads of 3-4 min, 20-40 short generations each); at most 2 h.
+commit 016871127f51e1a3ed6351fb1d68cc1bf5df70fd
+
+env MACHINE_CONFIG=r5
+gt_tokens      | 40m | python scripts/generate_tokens.py < tests/golden/prompts.jsonl > $JOB_DIR/hss.jsonl && python scripts/generate_tokens.py --experts cpu < tests/golden/prompts.jsonl > $JOB_DIR/cpu.jsonl && python scripts/generate_tokens.py --experts cpu --use_cuda_graph < tests/golden/prompts.jsonl > $JOB_DIR/graph.jsonl && echo "== all-CPU vs graph" && (python scripts/compare_tokens.py $JOB_DIR/cpu.jsonl $JOB_DIR/graph.jsonl || true) && echo "== HSS vs all-CPU" && (python scripts/compare_tokens.py $JOB_DIR/hss.jsonl $JOB_DIR/cpu.jsonl || true) && echo "== golden vs HSS" && (python scripts/compare_tokens.py tests/golden/outputs.jsonl $JOB_DIR/hss.jsonl || true)
+eng_golden     | 40m | python -m src.driver.engine golden --experts cpu < tests/golden/prompts.jsonl > $JOB_DIR/cpu.jsonl && python -m src.driver.engine golden --experts cpu --full_graph < tests/golden/prompts.jsonl > $JOB_DIR/graph.jsonl && echo "== engine all-CPU vs --full_graph" && (python scripts/compare_tokens.py $JOB_DIR/cpu.jsonl $JOB_DIR/graph.jsonl || true)
+eng_interleave | 40m | python -m src.driver.engine interleave --experts cpu < tests/golden/prompts.jsonl > $JOB_DIR/cpu.jsonl && python -m src.driver.engine interleave --experts cpu --full_graph < tests/golden/prompts.jsonl > $JOB_DIR/graph.jsonl && echo "== engine interleaved all-CPU vs --full_graph" && (python scripts/compare_tokens.py $JOB_DIR/cpu.jsonl $JOB_DIR/graph.jsonl || true)

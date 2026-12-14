@@ -1,0 +1,18 @@
+# 2026-11-27_r4 (R4): the smoke test of #90 with the real model. Night of 11/26. At most 40 min,
+# about 6 min expected (the same two jobs took 4 min 16 s in 2026-11-26_r4).
+# #90 moves bench/smoke_test.py onto R3's driver (src/driver/); this run is its one open check:
+# toy_c, 2 sessions at once, tool_aware with both sides, through the driver, on the real model.
+# Code: the head of #90 (branch exp/r4-smoke-driver: main 7c3eac1 and one commit). Not merged code
+# on purpose, as 2026-11-26_r4 ran #47 from its PR head.
+# By name it runs after 2026-11-27_r2_main and before 2026-11-27_r9_r2_allgpu. Needs GPU 3 with
+# nothing else on it.
+commit 2b3069210b260d63f588cfe0c2513ced19bf6814
+
+env MACHINE_CONFIG=r5
+
+# 1. The harness without the model (seconds): shows a broken script before the model is loaded.
+smoke_mock | 10m | bash bench/smoke_test.sh --engine mock
+
+# 2. The smoke test with the real model: cpu_infer 8 from r5's config. The event log, the driver's
+#    .diag.json, the report and the run log (GPU line, memory lines) stay in $JOB_DIR.
+smoke      | 30m | python scripts/machine_config.py config r5 configs/smoke_test.yaml -o $JOB_DIR/smoke_test.yaml && bash bench/smoke_test.sh --config $JOB_DIR/smoke_test.yaml

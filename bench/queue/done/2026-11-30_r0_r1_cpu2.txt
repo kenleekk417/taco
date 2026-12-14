@@ -1,0 +1,37 @@
+# 2026-11-30_r0_r1_cpu2 (R1): TACO on top of the tuned thread count, second night and 2 sessions. Night of
+# 11/29, FIRST queue (r0 sorts before r1 and r9), so a cut-off night still has it.
+# Why: last night (results/2026-11-29_r0_r1_cpu2) TACO at cpu_infer 2 had 2.9% less wall time than static_cpu2
+# at 4 sessions (1232 against 1268 s, Welch p = 0.021, the ranges do not overlap), with no significant
+# difference on turn mean, p50 or p90. That is one night of 3 repeats; #105's rule needs a second night before
+# 5.2 can quote it. At 2 sessions there is no TACO at cpu_infer 2 at all, and run 4's static_cpu2_2 can only be
+# compared with run 2's tool_aware_2 across nights.
+#   static_cpu2_4  static at cpu_infer 2, 4 sessions, repeats 7-9 (11/27: r1-3, 11/28: r4-6).
+#   ta_cpu2_4      TACO at cpu_infer 2, 4 sessions, repeats 4-6 (11/28: r1-3).
+#   static_cpu2_2  static at cpu_infer 2, 2 sessions, repeats 4-6 (run 4, 11/28: r1-3), the same night's pair.
+#   ta_cpu2_2      TACO at cpu_infer 2, 2 sessions, repeats 1-3 (new).
+# Order: static before TACO this time (last night TACO ran first), so the two nights together balance the order.
+# 4 sessions first: a cut-off night keeps the second night of the 4-session pair.
+# Settings as last night and run 2: build_c_heavy, budget 6300 MiB, sessions 30 s apart, --cache_size 16 at
+# 4 sessions and 25 at 2 sessions, 3 repeats.
+# Commit: 1e7dd10, the same as last night (branch fix/r1-thread-cap-small-pool = main b56d668 plus the expert
+# thread cap at the pool size, #113). Please keep that branch until this queue has run. Static is unchanged by
+# the cap, so static_cpu2_2 here is the same policy as run 4's (78b3fec).
+# Expected about 3 h 50 min (last night: ta_cpu2_4 70.5 min, static_cpu2_4 72.2; run 4: static_cpu2_2 40.9);
+# at most 5 h 30 min (sum of the limits). R1's run 5 (2026-11-30_r1) and later queues run after this one.
+commit 1e7dd1083cc4e41be9b605d428d165f07c933965
+env MACHINE_CONFIG=r5
+
+# 0. Preflight at cpu_infer 2: load, one tool start (thread kept at 1, moved off the tool), one KV offload.
+preflight      | 20m | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --preflight
+
+# 1. The tuned static, 4 sessions, repeats 7-9.
+static_cpu2_4  | 95m | for r in 7 8 9; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy static --tag "static_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 2. TACO at cpu_infer 2, 4 sessions, repeats 4-6.
+ta_cpu2_4      | 95m | for r in 4 5 6; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 3. The tuned static, 2 sessions, repeats 4-6.
+static_cpu2_2  | 60m | for r in 4 5 6; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy static --tag "static_cpu2 s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 4. TACO at cpu_infer 2, 2 sessions, repeats 1-3.
+ta_cpu2_2      | 60m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware_cpu2 s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

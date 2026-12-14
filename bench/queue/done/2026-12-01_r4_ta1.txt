@@ -1,0 +1,10 @@
+# 2026-12-01_r4_ta1 (R4): Fig. 4's 1-session tool_aware row with R3's one-session rule (#112), rerun
+# rather than labelled (agreed in #112 and #105). Night of 11/30, next to static_1 in
+# 2026-12-01_r4_onesession, its same night's reference (the rule changes tool_aware only, so static
+# keeps run 2's commit there). Run 2's tool_aware_1 line, nothing else changed.
+# Commit: #112's merge commit on main.
+# At most 50 min; about 31 min expected (run 2's tool_aware_1).
+commit 9480b9edbadcdf30e8a2e1c98c0f77317adf54ad
+env MACHINE_CONFIG=r5
+
+tool_aware_1  | 50m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --cache_size 29 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware s1 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

@@ -1,0 +1,50 @@
+# The control for #116 (#105, R2's limit on 2.4): is it memory bandwidth, or would any tool on
+# other cores slow decode? Read by bench/sweep.py (started through bench/sweep_tool_control.sh).
+#
+# Background: with no expert on the CPU and `stress-ng --vm 4` on four physical cores of its own,
+# decode still loses 11% of its throughput (results/2026-11-29_r9_r2_phases, variant
+# all_gpu_apart). That rules out core sharing. It does not rule out effects that any busy core
+# has on the others, such as a lower clock frequency. The control is a tool that keeps the same
+# four cores busy without using memory bandwidth: `stress-ng --cpu 4`.
+#   - cpu on its own cores costs about nothing, vm 11%: the cost is the memory traffic.
+#   - cpu on its own cores also costs several percent: that part is not memory bandwidth, and
+#     2.4 has to say so.
+# The `all_gpu` variant (tools on the decode cores) shows what sharing cores adds for each tool.
+# It is also a second run of the two all_gpu variants at both cache sizes.
+#
+# 12 points: 2 cache sizes x 2 variants x 3 conditions. No GPU memory budget, as in #116.
+# No static variants: with HybriMoE's split the 7 expert threads and the main thread do not fit
+# on the 6 decode cores of the `_apart` variant, and the runs were unstable in #116.
+
+sweep:
+  param: cache_size
+  values: [16, 64]
+
+variants:
+  all_gpu: {scheduler_policy: static, all_experts_on_gpu: true, phase_times: true}
+  all_gpu_apart: {scheduler_policy: static, all_experts_on_gpu: true, phase_times: true, tool_cores_apart: 4}
+
+# Run in this order in every round. Each variant's no-tool rows are its own baseline: in
+# all_gpu_apart they run on the same 6 decode cores as the tool rows.
+conditions:
+  - {tool: none}
+  - {tool: cpu, threads: 4}
+  - {tool: vm, threads: 4}
+
+prompt: "Explain in detail how a CPU cache hierarchy works: L1, L2, L3, cache lines, associativity, replacement and write policies, with a worked example for each."
+decode_tokens: 128
+runs: 5
+warmup_runs: 1
+tool_warmup_s: 3
+cooldown_s: 2
+
+cache_size: 16              # swept here
+prefetch_size: 0
+cpu_infer: auto             # min(10, physical cores); configs/machines/<name>.yaml sets it per machine
+
+tools:
+  cpu: "stress-ng --cpu {n} --timeout 3600s"
+  vm: "stress-ng --vm {n} --vm-bytes 1G --timeout 3600s"
+fallback_tools:
+  cpu: "{python} bench/stressors.py cpu {n}"
+  vm: "{python} bench/stressors.py vm {n} --bytes 1G"

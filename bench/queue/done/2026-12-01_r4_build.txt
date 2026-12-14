@@ -1,0 +1,13 @@
+# 2026-12-01_r4_build (R4): Fig. 1's build line again. Night of 11/30.
+# build_busy and build_slowdown: R5's two lines from #88, unchanged. build_c's make -j {n} replaces
+# the llama.cpp build, which kept about 1.6 CPUs busy in the decode window at any -j (#69); cpu and
+# vm keep run 1's rows, and the build rows get their own none rows. build_busy (no GPU, about
+# 2.5 min) shows how many CPUs the build keeps busy on this server at -j 2, 4 and 10;
+# build_slowdown is 6 conditions x 6 rounds x about 33 s plus the model load, about 25 min (#88).
+# Commit: main at 23:35 on 11/28 (cb360db), which has #88 (a51fd3a).
+# At most 50 min (sum of the limits); about 30 min expected.
+commit cb360db5e9461df8478dcd7b75088e84c3a27956
+env MACHINE_CONFIG=r5
+
+build_busy     | 10m | cp -r bench/toy_repos/c_build $JOB_DIR/c_build && for n in 2 4 10; do python bench/tool_busy.py 35 -- bash -c "while :; do make -s -C $JOB_DIR/c_build clean; make -s -C $JOB_DIR/c_build -j $n; done" | grep -E 'CPU set|SUMMARY'; done
+build_slowdown | 40m | cp -r bench/toy_repos/c_build $JOB_DIR/c_build && python scripts/machine_config.py config r5 configs/tool_slowdown_build.yaml -o $JOB_DIR/tool_slowdown_build.yaml && TOOL_BUILD_DIR=$JOB_DIR/c_build bash bench/tool_slowdown.sh --config $JOB_DIR/tool_slowdown_build.yaml --machine r5

@@ -1,0 +1,43 @@
+# 2026-12-04: where decode experts run x how much of the step is a CUDA graph x the main-thread fixes (R3).
+# All bench/tool_slowdown.sh: one session, 128 decode tokens per run, 3 runs per condition, tools build
+# (make -j) and vm (stress-ng --vm), cpu_infer 8. --phase_times gives the main thread's phases (ph_* columns)
+# wherever Python runs; a whole-step graph replays without Python, so those jobs have tok/s only.
+#
+# Experts:  hss = HybriMoE's split (cache 16); cpu = every decode expert on the CPU (KTransformers' placement);
+#           gpu64 = every decode expert on the GPU with all 64 experts per layer cached (no loads)
+# Graphs:   none; layer = attention and norms of each layer replayed (--layer_graphs, MoE eager);
+#           full = the whole decode step (--use_cuda_graph, src/gpu/full_graph.py; only with experts on the CPU)
+# Placement: same = tools on the engine's CPUs, decoding unpinned (as 07-09 of 2026-12-03_r9_r3_fixes);
+#            apart = tools on their own physical cores 5-8,25-28, which our threads keep off, decoding pinned
+#            on CPU 9 with sibling 29 free (core separation + SMT fix)
+#
+#   job                experts  graphs  placement
+#   graph_tokens       cpu      full    -        does the capture work; tokens vs golden (logged only)
+#   hss_same           hss      none    same
+#   cpu_same           cpu      none    same
+#   gpu64_same         gpu64    none    same
+#   cpu_full_same      cpu      full    same     (a) KTransformers-style: all experts on CPU + whole-step graph
+#   hss_layer_same     hss      layer   same     (b) HSS kept, the rest graphed
+#   gpu64_layer_same   gpu64    layer   same     (c) closest to all-on-GPU + graph that runs today: the MoE's
+#                                                per-expert Python loop cannot be captured without a fused MoE kernel
+#   cpu_layer_same     cpu      layer   same     how much of (a) the layer graphs alone give
+#   then the same seven conditions with placement apart (*_apart)
+# Expected about 4 h (each job 12-20 min; gpu64 loads longer); at most 8 h.
+commit 6df57a9fb57cd7de9fcee37556d1963a22edac95
+
+env MACHINE_CONFIG=r5
+graph_tokens       | 30m | python scripts/generate_tokens.py --use_cuda_graph < tests/golden/prompts.jsonl > $JOB_DIR/graph.jsonl && (python scripts/compare_tokens.py tests/golden/outputs.jsonl $JOB_DIR/graph.jsonl || true)
+hss_same           | 40m | bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_same           | 40m | bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --experts cpu --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+gpu64_same         | 45m | bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --experts gpu --cache_size 64 --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_full_same      | 40m | bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --use_cuda_graph && cp results/*_tool_slowdown*.csv $JOB_DIR/
+hss_layer_same     | 40m | bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --layer_graphs --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+gpu64_layer_same   | 45m | bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --experts gpu --cache_size 64 --layer_graphs --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_layer_same     | 40m | bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --experts cpu --layer_graphs --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+hss_apart          | 40m | TOOL_CORES="5-8,25-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --cpu_infer 8 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_apart          | 40m | TOOL_CORES="5-8,25-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --cpu_infer 8 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --experts cpu --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+gpu64_apart        | 45m | TOOL_CORES="5-8,25-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --cpu_infer 8 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --experts gpu --cache_size 64 --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_full_apart     | 40m | TOOL_CORES="5-8,25-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --cpu_infer 8 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --use_cuda_graph && cp results/*_tool_slowdown*.csv $JOB_DIR/
+hss_layer_apart    | 40m | TOOL_CORES="5-8,25-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --cpu_infer 8 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --layer_graphs --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+gpu64_layer_apart  | 45m | TOOL_CORES="5-8,25-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --cpu_infer 8 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --experts gpu --cache_size 64 --layer_graphs --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_layer_apart    | 40m | TOOL_CORES="5-8,25-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --cpu_infer 8 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --experts cpu --layer_graphs --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/

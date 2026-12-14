@@ -1,0 +1,30 @@
+# 2026-11-26 (R4): #47 on the real machine, at most 1 h 40 min. Its two open checks (issue #11):
+#   - the GPU line and the node-memory lines in a run log (bench/gpu.sh, bench/pin.sh with the real numactl);
+#   - the smoke test with the real model at this commit.
+# It is also the first real-model run of the model_file column (#48), and job 4 runs the golden job
+# twice (run 1's golden job did not match tests/golden on this machine).
+# Code: the head of #47 (branch exp/r4-smoke-pin), which has main dd7c056 merged in. Not merged code on
+# purpose, as #52 was run from its PR head: these runs are #47's merge condition, because pin.sh and
+# gpu.sh are in the path of every bench script.
+# Runs after 2026-11-26_r2 (file name order). Needs GPU 3 with nothing else on it.
+commit 33adf9bb22f4eeba9641974d9e9384a9cd7e6e79
+
+env MACHINE_CONFIG=r5
+
+# 1. The harness without the model (seconds): shows a broken script before the model is loaded.
+smoke_mock  | 10m | bash bench/smoke_test.sh --engine mock
+
+# 2. The smoke test with the real model: toy_c, 2 sessions at once, cpu_infer 8 from r5's config.
+#    The event log, the report and the run log (GPU line, memory lines) stay in $JOB_DIR.
+smoke       | 30m | python scripts/machine_config.py config r5 configs/smoke_test.yaml -o $JOB_DIR/smoke_test.yaml && bash bench/smoke_test.sh --config $JOB_DIR/smoke_test.yaml
+
+# 3. One sweep point through run_sweep.sh (one model load): the same lines in its run log, and
+#    machine = r5 and model_file in the CSV.
+sweep_quick | 20m | python scripts/machine_config.py config r5 configs/sweep_cores.yaml -o $JOB_DIR/sweep_cores.yaml && bash bench/sweep_cores.sh --config $JOB_DIR/sweep_cores.yaml --quick --values 8 --out $JOB_DIR/sweep_cores_quick.csv
+
+# 4. The golden job twice, each in a fresh process (about 8 min each in run 1). In 2026-11-25_r1 its
+#    tokens differ from tests/golden/outputs.jsonl in all 10 prompts (match 3% to 86%) with the
+#    reference's settings (RTX 3090, cache 16, cpu_infer 10); the text is readable and has no token
+#    id 0. This job only asks whether two runs on this machine give the same tokens (100%), which a
+#    reference made here would need. Both files stay in $JOB_DIR.
+golden_self | 40m | python scripts/generate_tokens.py < tests/golden/prompts.jsonl > $JOB_DIR/outputs_a.jsonl && python scripts/generate_tokens.py < tests/golden/prompts.jsonl > $JOB_DIR/outputs_b.jsonl && python scripts/compare_tokens.py --min 1.0 $JOB_DIR/outputs_a.jsonl $JOB_DIR/outputs_b.jsonl

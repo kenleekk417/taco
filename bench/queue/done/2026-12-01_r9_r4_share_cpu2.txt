@@ -1,0 +1,19 @@
+# 2026-12-01_r9_r4_share_cpu2 (R4): TACO with share_tools at the tuned thread count, next to static_cpu2 and to TACO
+# without it on the same night. Second pass of the 11/30 night, LAST queue (r9_r4 sorts after r9_r2).
+# Why: R3's overflow queue (#134, results/2026-11-30_r9_r3x_overflow) ran share_cpu2_4 without a same-night reference.
+# Against static_cpu2 on its three nights the wall time is 6.4-7.8% shorter and the mean turn 16.9-19.2% shorter,
+# the p90 does not differ and the tools take 32-37% longer; against TACO without it (two nights) the mean turn is
+# 18.5-21.6% shorter. All of this is across nights, so the paper cannot quote it.
+#   static_cpu2_4  static at cpu_infer 2, 4 sessions, repeats 10-12 (nights of 11/27, 11/28, 11/29: r1-9)
+#   share_cpu2_4   TACO at cpu_infer 2 with overflow_tools=share_tools, repeats 4-6 (11/30: r1-3)
+#   ta_cpu2_4      TACO at cpu_infer 2 without it, repeats 7-9 (11/28, 11/29: r1-6)
+# The first two are the pair the paper needs; a cut-off night keeps them. The third says what share_tools adds.
+# Settings as #134 and R1's cpu2 queues: build_c_heavy, 4 sessions 30 s apart, budget 6300 MiB, --cache_size 16,
+# 3 repeats. Commit: bdeca78, as #134's queue, for all three (branch feat/tool-overflow; keep it until this has run).
+# Expected about 3 h 30 min (68 to 72 min per job so far), at most 4 h 45 min (sum of the limits).
+commit bdeca78c108fb336f6a4cdb38f719df11c586874
+env MACHINE_CONFIG=r5
+
+static_cpu2_4 | 95m | for r in 10 11 12; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy static --tag "static_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+share_cpu2_4  | 95m | for r in 4 5 6; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --set overflow_tools=share_tools --tag "tool_aware_cpu2 share s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+ta_cpu2_4     | 95m | for r in 7 8 9; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

@@ -1,0 +1,15 @@
+# 2026-12-01_r4_sweep_cpu2 (R4): Fig. 5a's missing point. Night of 11/30.
+# Run 3's thread sweep (2026-11-28_r9_r1_sweep, at 49f4c60) lacks one point: its second, TACO at
+# cpu_infer 2 (one compute thread), failed. #113's fix (1e7dd10: the expert threads are capped at the
+# pool size) ran TACO at cpu_infer 2 in the agent runs of the 11/28 night (2026-11-29_r0_r1_cpu2, 4 of
+# 4 ok). This redoes only cpu_infer 2, both variants, so the point has HybriMoE of the same night next
+# to it (5.1: for a sweep, a night is the repeat). Same config and rounds as run 3's sweep:
+# configs/sweep_cores.yaml, tools none / vm 4 / build 4, 3 measured rounds and 1 warm-up.
+# Commit: #113's head, as in 2026-11-29_r0_r1_cpu2. Its sweep code is run 3's plus the all_gpu variant
+# (#85), which this config does not run. Keep this pin after #113 is merged: main's bench/sweep.py also
+# has #105's decode phases, which run 3's sweep did not.
+# At most 45 min; about 20 min expected (run 3's sweep: 10 min for its first point).
+commit 1e7dd1083cc4e41be9b605d428d165f07c933965
+env MACHINE_CONFIG=r5
+
+sweep_cpu2 | 45m | python scripts/machine_config.py config r5 configs/sweep_cores.yaml -o $JOB_DIR/sweep_cores.yaml && bash bench/sweep_cores.sh --config $JOB_DIR/sweep_cores.yaml --runs 3 --values 2 --out $JOB_DIR/sweep_cores_cpu2.csv --machine r5

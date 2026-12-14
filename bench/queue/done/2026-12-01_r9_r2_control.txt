@@ -1,0 +1,28 @@
+# 2026-12-01_r9_r2_control (R2): the control for #116, for the last night (11/30). It answers the
+# limit I put on 2.4 in #105: #116 shows that the memory-bound tool's cost is not core sharing; it
+# does not show that the cost is memory traffic and not any busy core next to the decode.
+# At most 1 h 50 min (sum of the job limits); about 1 h expected (#126: 13 min per model load with
+# two conditions; here 4 loads with three conditions).
+#
+# What runs: one session, no decode expert on the CPU, at --cache_size 16 and 64:
+#   no tool / `stress-ng --cpu 4` / `stress-ng --vm 4`, with the tool on the decode process's CPUs
+#   (all_gpu) and on four physical cores of its own (all_gpu_apart: tools on 6-9,26-29, the decode
+#   process on 0-5,20-25). 12 points, 5 runs of 128 tokens each, phase times in every row.
+# How to read it, all_gpu_apart rows: vm cost about 11% in #116. If cpu costs about nothing there,
+# the cost is the memory traffic. If cpu also costs several percent, that part is not memory
+# bandwidth. `cpu_experts` must be 0 in every row.
+# It is also a second run of all_gpu_apart, which so far has one (#126, in the daytime).
+#
+# No GPU memory budget: 64 slots do not fit into 6300 MiB, so these are not run-2 settings.
+# Needs GPU 3 with nothing else on it (16 GiB free), and no other heavy job on NUMA node 0.
+# Code: the first commit of this PR (a config and a wrapper script; bench/sweep.py is unchanged).
+# Merge with a merge commit (not squash), as #116, so that this sha is on main.
+commit 7604b8ba3856d84b90e4c3161810b85f11023f63
+
+env MACHINE_CONFIG=r5
+
+# 1. Two points at 16 slots, 16 tokens each: shows a broken variant or tool before the long job.
+control_smoke | 20m | python scripts/machine_config.py config r5 configs/sweep_tool_control.yaml -o $JOB_DIR/sweep_tool_control.yaml && bash bench/sweep_tool_control.sh --config $JOB_DIR/sweep_tool_control.yaml --quick --values 16 --out $JOB_DIR/sweep_tool_control_smoke.csv
+
+# 2. The 12 points.
+control_sweep | 90m | python scripts/machine_config.py config r5 configs/sweep_tool_control.yaml -o $JOB_DIR/sweep_tool_control.yaml && bash bench/sweep_tool_control.sh --config $JOB_DIR/sweep_tool_control.yaml --out $JOB_DIR/sweep_tool_control.csv

@@ -1,0 +1,21 @@
+# 2026-11-30_r9_r3_measure (R3): three measurements for 2.3/2.4 and 4.x. Night of 11/30: by its name it
+# sorts after run 5 (2026-11-30_r1), before R3's 2026-11-30_r9_r3_sleep (#132) and the 2026-12-01_* queues.
+# 1-2. svp with the decode case: one CPU MoE layer with 1 and 2 CPU experts (HSS gives decode 1, or 2
+#      when nothing is cached; run 1's 16_svp used 2), alone and next to a cpu / vm tool on shared or
+#      separate cores; per call: median, p75, p90, p99 (src/cpu/shared_vs_partitioned.py).
+# 3.   Decode phases at 16 slots with the per-layer percentiles of the wait for the CPU experts and of
+#      the MoE layer time (cw_p50..p99, layer_p50..p99 in phase_ms): does a tool make a few layers wait
+#      long, where the mean says 1.5 ms per token (#126)?
+# 4-5. How much decoding slows a tool: build -j4, build -j10 and stress-ng vm 4 with fixed work, alone
+#      and while one session decodes, tool on the decode process's CPUs (same) and on 4 cores of its
+#      own (apart 4) (bench/tool_under_decode.py; vm4 is svp's vm worker with calibrated, fixed work); bench/check_tool_under_decode.py fails the job if a
+#      tool did not exit 0, a decode row decoded nothing, or a round or tool is missing.
+# Expected about 2 h 20 min (R4's count on #133); at most 4 h 20 min.
+commit ea238c5a403c9edc075496970217fc1462caa573
+env MACHINE_CONFIG=r5
+
+svp_k1       | 40m | EXPERTS=1 bash bench/shared_vs_partitioned.sh
+svp_k2       | 40m | EXPERTS=2 bash bench/shared_vs_partitioned.sh
+phases_pct   | 60m | python scripts/machine_config.py config r5 configs/sweep_decode_phases.yaml -o $JOB_DIR/sweep_decode_phases.yaml && bash bench/sweep_decode_phases.sh --config $JOB_DIR/sweep_decode_phases.yaml --values 16 --out $JOB_DIR/sweep_decode_phases_16.csv
+tud_same     | 60m | cp -r bench/toy_repos/c_build $JOB_DIR/c_build && TOOL_BUILD_DIR=$JOB_DIR/c_build bash bench/tool_under_decode.sh --out $JOB_DIR/tool_under_decode_same.csv && python bench/check_tool_under_decode.py $JOB_DIR/tool_under_decode_same.csv --rounds 5 --tools build_j4,build_j10,vm4
+tud_apart    | 60m | rm -rf $JOB_DIR/c_build && cp -r bench/toy_repos/c_build $JOB_DIR/c_build && TOOL_BUILD_DIR=$JOB_DIR/c_build bash bench/tool_under_decode.sh --apart 4 --out $JOB_DIR/tool_under_decode_apart4.csv && python bench/check_tool_under_decode.py $JOB_DIR/tool_under_decode_apart4.csv --rounds 5 --tools build_j4,build_j10,vm4

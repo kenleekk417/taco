@@ -1,0 +1,40 @@
+# 2026-11-25 (R1): first run on R5's server.
+# Order: setup checks, smoke runs (a few minutes each), then Fig. 1 and the longer CPU jobs. About 10 h in
+# all (an overnight run); every job has its own timeout. No scheduler jobs: those come in the next queue,
+# once #57 (feat/scheduler) is on main.
+# Code: main at 586347d (#51 run_queue/r5_run/machine configs, #53 shared vs partitioned, #56 build_c,
+# #55 GPU integration test; the pytest job below is that test's first run on a 3090).
+commit 586347d0607df0b56a156a37f6e003062863f600
+
+env MACHINE_CONFIG=r5
+
+# 1. Setup: tests, golden outputs on the 3090, KV reuse across turns (never run on a GPU yet)
+pytest          | 20m | python -m pytest -q
+golden          | 40m | python scripts/generate_tokens.py < tests/golden/prompts.jsonl > $JOB_DIR/outputs.jsonl && python scripts/compare_tokens.py tests/golden/outputs.jsonl $JOB_DIR/outputs.jsonl
+check_reuse     | 40m | python -m src.driver.engine check-reuse < tests/golden/prompts.jsonl > $JOB_DIR/check_reuse.jsonl
+check_reuse_gpu | 40m | python -m src.driver.engine check-reuse --all_experts_on_gpu < tests/golden/prompts.jsonl > $JOB_DIR/check_reuse_gpu.jsonl
+
+# 2. Smoke runs of the measurement scripts
+r2_smoke        | 20m | bash bench/r2_gpu_machine.sh --smoke
+cost_smoke      | 10m | bash bench/cost_model.sh --smoke
+svp_smoke       | 10m | bash bench/shared_vs_partitioned.sh --smoke
+
+# 3. Tool times of the long-tool trace on this machine, no model (CPU only): est_seconds for the
+#    scheduler runs, with all CPUs and with the 4 physical cores tool_aware gives a make -j4.
+measure_tools      | 45m | python bench/measure_tools.py bench/traces/build_c.json --runs 3 --out $JOB_DIR/tool_times.csv --trace-out $JOB_DIR/build_c.json
+measure_tools_part | 45m | python bench/measure_tools.py bench/traces/build_c.json --runs 3 --cores 6-9,26-29 --out $JOB_DIR/tool_times_part.csv --trace-out $JOB_DIR/build_c_part.json
+
+# 4. tools_check fails if the make -j tool has no build tree (sweep.py and tool_slowdown.py would
+#    silently drop it), then Fig. 1 on this machine (the devbox data had load 13-25 from other users, CV up to 18%).
+tools_check     | 5m  | command -v stress-ng || echo "no stress-ng: sweep uses the python fallback for vm"; if [ -f "${TOOL_BUILD_DIR:-/nonexistent}/Makefile" ]; then echo "build tree: $TOOL_BUILD_DIR"; else echo "no build tree: export TOOL_BUILD_DIR in \$WORK/hybrimoe_env.sh (bash scripts/setup_hybrimoe.sh tools makes one)"; exit 1; fi
+tool_slowdown_smoke| 20m | python scripts/machine_config.py config r5 configs/tool_slowdown.yaml -o $JOB_DIR/tool_slowdown.yaml && bash bench/tool_slowdown.sh --config $JOB_DIR/tool_slowdown.yaml --quick --machine r5
+tool_slowdown      | 2h  | python scripts/machine_config.py config r5 configs/tool_slowdown.yaml -o $JOB_DIR/tool_slowdown.yaml && bash bench/tool_slowdown.sh --config $JOB_DIR/tool_slowdown.yaml --machine r5
+
+# 5. Fig. 5a, static half (tool_aware is skipped until R3's scheduler is in bench/sweep.py).
+#    sweep_cores.yaml with r5's values (2 4 6 8 all) comes from scripts/machine_config.py.
+sweep_smoke     | 30m | python scripts/machine_config.py config r5 configs/sweep_cores.yaml -o $JOB_DIR/sweep_cores.yaml && bash bench/sweep_cores.sh --config $JOB_DIR/sweep_cores.yaml --quick --out $JOB_DIR/sweep_cores_smoke.csv --machine r5
+sweep_static    | 2h  | python scripts/machine_config.py config r5 configs/sweep_cores.yaml -o $JOB_DIR/sweep_cores.yaml && bash bench/sweep_cores.sh --config $JOB_DIR/sweep_cores.yaml --out $JOB_DIR/sweep_cores_static.csv --machine r5
+
+# 6. Longer CPU jobs (no GPU): thread-scaling cost table, shared vs partitioned cores
+cost_model      | 1h  | bash bench/cost_model.sh
+svp             | 40m | bash bench/shared_vs_partitioned.sh

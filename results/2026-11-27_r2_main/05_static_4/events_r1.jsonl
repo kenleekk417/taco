@@ -1,0 +1,130 @@
+{"t": 1795706889.3262763, "src": "cpu", "session": null, "event": "cpu_status", "value": 0, "unit": "busy_cores"}
+{"t": 1795706889.3272803, "src": "gpu", "session": null, "event": "gpu_status", "value": 2492.96875, "unit": "MB"}
+{"t": 1795706889.3849964, "src": "driver", "session": 0, "event": "turn_start"}
+{"t": 1795706917.2381177, "src": "driver", "session": 0, "event": "turn_end"}
+{"t": 1795706917.2384183, "src": "driver", "session": 0, "event": "tool_start", "value": 37.71, "unit": "est_s"}
+{"t": 1795706917.2384493, "src": "sched", "session": 0, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795706919.3821797, "src": "driver", "session": 1, "event": "turn_start"}
+{"t": 1795706949.3821828, "src": "driver", "session": 2, "event": "turn_start"}
+{"t": 1795706958.3474474, "src": "driver", "session": 1, "event": "turn_end"}
+{"t": 1795706958.3561075, "src": "driver", "session": 1, "event": "tool_start", "value": 37.71, "unit": "est_s"}
+{"t": 1795706958.3561969, "src": "sched", "session": 1, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795706979.3836305, "src": "driver", "session": 3, "event": "turn_start"}
+{"t": 1795706985.3437076, "src": "driver", "session": 0, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795706985.5898335, "src": "driver", "session": 0, "event": "turn_start"}
+{"t": 1795707016.1148634, "src": "driver", "session": 2, "event": "turn_end"}
+{"t": 1795707016.123595, "src": "driver", "session": 2, "event": "tool_start", "value": 37.71, "unit": "est_s"}
+{"t": 1795707016.1236575, "src": "sched", "session": 2, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707033.2137995, "src": "driver", "session": 1, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707033.4683523, "src": "driver", "session": 1, "event": "turn_start"}
+{"t": 1795707066.1537445, "src": "driver", "session": 3, "event": "turn_end"}
+{"t": 1795707066.155921, "src": "driver", "session": 3, "event": "tool_start", "value": 37.71, "unit": "est_s"}
+{"t": 1795707066.1559732, "src": "sched", "session": 3, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707088.9789238, "src": "driver", "session": 2, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707089.1792357, "src": "driver", "session": 2, "event": "turn_start"}
+{"t": 1795707119.4320898, "src": "driver", "session": 0, "event": "turn_end"}
+{"t": 1795707119.4400036, "src": "driver", "session": 0, "event": "tool_start", "value": 52.55, "unit": "est_s"}
+{"t": 1795707119.4400668, "src": "sched", "session": 0, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707149.3544786, "src": "driver", "session": 3, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707149.8459685, "src": "driver", "session": 3, "event": "turn_start"}
+{"t": 1795707176.722699, "src": "driver", "session": 0, "event": "tool_end", "value": 2, "unit": "exit_code"}
+{"t": 1795707176.7231762, "src": "driver", "session": 0, "event": "turn_start"}
+{"t": 1795707186.9615238, "src": "driver", "session": 1, "event": "turn_end"}
+{"t": 1795707186.9618983, "src": "driver", "session": 1, "event": "tool_start", "value": 52.55, "unit": "est_s"}
+{"t": 1795707186.9619322, "src": "sched", "session": 1, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707243.0979254, "src": "driver", "session": 1, "event": "tool_end", "value": 2, "unit": "exit_code"}
+{"t": 1795707243.098382, "src": "driver", "session": 1, "event": "turn_start"}
+{"t": 1795707247.217589, "src": "driver", "session": 2, "event": "turn_end"}
+{"t": 1795707247.2181728, "src": "driver", "session": 2, "event": "tool_start", "value": 52.55, "unit": "est_s"}
+{"t": 1795707247.2182043, "src": "sched", "session": 2, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707303.2351074, "src": "driver", "session": 2, "event": "tool_end", "value": 2, "unit": "exit_code"}
+{"t": 1795707303.2355223, "src": "driver", "session": 2, "event": "turn_start"}
+{"t": 1795707308.78044, "src": "driver", "session": 3, "event": "turn_end"}
+{"t": 1795707308.781055, "src": "driver", "session": 3, "event": "tool_start", "value": 52.55, "unit": "est_s"}
+{"t": 1795707308.7810981, "src": "sched", "session": 3, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707364.7171323, "src": "driver", "session": 3, "event": "tool_end", "value": 2, "unit": "exit_code"}
+{"t": 1795707364.7174702, "src": "driver", "session": 3, "event": "turn_start"}
+{"t": 1795707370.7428262, "src": "driver", "session": 0, "event": "turn_end"}
+{"t": 1795707370.7433689, "src": "driver", "session": 0, "event": "tool_start", "value": 0.07, "unit": "est_s"}
+{"t": 1795707370.7433987, "src": "sched", "session": 0, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707370.8079681, "src": "driver", "session": 0, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707370.80847, "src": "driver", "session": 0, "event": "turn_start"}
+{"t": 1795707396.1996913, "src": "driver", "session": 1, "event": "turn_end"}
+{"t": 1795707396.2001371, "src": "driver", "session": 1, "event": "tool_start", "value": 0.07, "unit": "est_s"}
+{"t": 1795707396.2001674, "src": "sched", "session": 1, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707396.2645314, "src": "driver", "session": 1, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707396.28915, "src": "driver", "session": 1, "event": "turn_start"}
+{"t": 1795707422.2187893, "src": "driver", "session": 2, "event": "turn_end"}
+{"t": 1795707422.2192438, "src": "driver", "session": 2, "event": "tool_start", "value": 0.07, "unit": "est_s"}
+{"t": 1795707422.2192738, "src": "sched", "session": 2, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707422.2839072, "src": "driver", "session": 2, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707422.3097868, "src": "driver", "session": 2, "event": "turn_start"}
+{"t": 1795707447.8591928, "src": "driver", "session": 3, "event": "turn_end"}
+{"t": 1795707447.8598645, "src": "driver", "session": 3, "event": "tool_start", "value": 0.07, "unit": "est_s"}
+{"t": 1795707447.8598952, "src": "sched", "session": 3, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707447.9242947, "src": "driver", "session": 3, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707447.9503129, "src": "driver", "session": 3, "event": "turn_start"}
+{"t": 1795707474.0264874, "src": "driver", "session": 0, "event": "turn_end"}
+{"t": 1795707474.027013, "src": "driver", "session": 0, "event": "tool_start", "value": 0.32, "unit": "est_s"}
+{"t": 1795707474.0270598, "src": "sched", "session": 0, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707474.3443475, "src": "driver", "session": 0, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707474.3446844, "src": "driver", "session": 0, "event": "turn_start"}
+{"t": 1795707499.875109, "src": "driver", "session": 2, "event": "turn_end"}
+{"t": 1795707499.8757613, "src": "driver", "session": 2, "event": "tool_start", "value": 0.32, "unit": "est_s"}
+{"t": 1795707499.8757954, "src": "sched", "session": 2, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707500.193047, "src": "driver", "session": 2, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707500.1934776, "src": "driver", "session": 2, "event": "turn_start"}
+{"t": 1795707525.7099414, "src": "driver", "session": 3, "event": "turn_end"}
+{"t": 1795707525.710596, "src": "driver", "session": 3, "event": "tool_start", "value": 0.32, "unit": "est_s"}
+{"t": 1795707525.7106278, "src": "sched", "session": 3, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707525.9820204, "src": "driver", "session": 3, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707525.982526, "src": "driver", "session": 3, "event": "turn_start"}
+{"t": 1795707552.3643832, "src": "driver", "session": 0, "event": "turn_end"}
+{"t": 1795707552.364924, "src": "driver", "session": 0, "event": "tool_start", "value": 52.55, "unit": "est_s"}
+{"t": 1795707552.3649538, "src": "sched", "session": 0, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707608.3166504, "src": "driver", "session": 0, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707608.3171568, "src": "driver", "session": 0, "event": "turn_start"}
+{"t": 1795707614.4883707, "src": "driver", "session": 2, "event": "turn_end"}
+{"t": 1795707614.488936, "src": "driver", "session": 2, "event": "tool_start", "value": 52.55, "unit": "est_s"}
+{"t": 1795707614.4889798, "src": "sched", "session": 2, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707670.5200102, "src": "driver", "session": 2, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707670.5203266, "src": "driver", "session": 2, "event": "turn_start"}
+{"t": 1795707675.2401795, "src": "driver", "session": 1, "event": "turn_end"}
+{"t": 1795707675.2408283, "src": "driver", "session": 1, "event": "tool_start", "value": 0.32, "unit": "est_s"}
+{"t": 1795707675.2408586, "src": "sched", "session": 1, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707675.5103958, "src": "driver", "session": 1, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707675.5106516, "src": "driver", "session": 1, "event": "turn_start"}
+{"t": 1795707701.164403, "src": "driver", "session": 3, "event": "turn_end"}
+{"t": 1795707701.164941, "src": "driver", "session": 3, "event": "tool_start", "value": 52.55, "unit": "est_s"}
+{"t": 1795707701.1649702, "src": "sched", "session": 3, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707757.0359554, "src": "driver", "session": 3, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707757.0362937, "src": "driver", "session": 3, "event": "turn_start"}
+{"t": 1795707762.729256, "src": "driver", "session": 0, "event": "turn_end"}
+{"t": 1795707762.7299695, "src": "driver", "session": 0, "event": "tool_start", "value": 90.24, "unit": "est_s"}
+{"t": 1795707762.729999, "src": "sched", "session": 0, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707801.2063758, "src": "driver", "session": 1, "event": "turn_end"}
+{"t": 1795707801.2070074, "src": "driver", "session": 1, "event": "tool_start", "value": 52.55, "unit": "est_s"}
+{"t": 1795707801.2070465, "src": "sched", "session": 1, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707873.0508378, "src": "driver", "session": 1, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707873.0521083, "src": "driver", "session": 1, "event": "turn_start"}
+{"t": 1795707908.0641344, "src": "driver", "session": 2, "event": "turn_end"}
+{"t": 1795707908.065161, "src": "driver", "session": 2, "event": "tool_start", "value": 90.24, "unit": "est_s"}
+{"t": 1795707908.065214, "src": "sched", "session": 2, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795707913.5259464, "src": "driver", "session": 0, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795707913.7462897, "src": "driver", "session": 0, "event": "turn_start"}
+{"t": 1795707949.201616, "src": "driver", "session": 3, "event": "turn_end"}
+{"t": 1795707949.2022052, "src": "driver", "session": 3, "event": "tool_start", "value": 90.24, "unit": "est_s"}
+{"t": 1795707949.2022543, "src": "sched", "session": 3, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795708038.8501046, "src": "driver", "session": 2, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795708039.0947034, "src": "driver", "session": 2, "event": "turn_start"}
+{"t": 1795708062.0548205, "src": "driver", "session": 1, "event": "turn_end"}
+{"t": 1795708062.0570607, "src": "driver", "session": 1, "event": "tool_start", "value": 90.24, "unit": "est_s"}
+{"t": 1795708062.0572736, "src": "sched", "session": 1, "event": "decision", "value": 0, "unit": "static"}
+{"t": 1795708106.2215593, "src": "driver", "session": 3, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795708106.4376478, "src": "driver", "session": 3, "event": "turn_start"}
+{"t": 1795708133.8954513, "src": "driver", "session": 2, "event": "turn_end"}
+{"t": 1795708195.2160165, "src": "driver", "session": 0, "event": "turn_end"}
+{"t": 1795708197.7971838, "src": "driver", "session": 1, "event": "tool_end", "value": 0, "unit": "exit_code"}
+{"t": 1795708197.9891875, "src": "driver", "session": 1, "event": "turn_start"}
+{"t": 1795708222.386851, "src": "driver", "session": 3, "event": "turn_end"}
+{"t": 1795708247.9798818, "src": "driver", "session": 1, "event": "turn_end"}

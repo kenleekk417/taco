@@ -1,0 +1,25 @@
+# bench/tool_under_decode.py (R3): how much decoding slows a tool. Fixed-work tools, each alone and
+# while one session decodes without a pause, rounds interleaved.
+#
+# TOOL_BUILD_DIR must point at a copy of bench/toy_repos/c_build (as configs/tool_slowdown_build.yaml).
+# build_c_heavy's tools build with make -j10; -j4 is a tool that fits next to the experts.
+
+prompt: "Explain in detail how a CPU cache hierarchy works: L1, L2, L3, cache lines, associativity, replacement and write policies, with a worked example for each."
+decode_tokens: 128
+cache_size: 16
+prefetch_size: 0
+cpu_infer: 8
+runs: 5
+warmup_runs: 1
+decode_warmup_s: 5
+cooldown_s: 3
+tool_timeout_s: 600
+vm_seconds: 30
+
+tools:
+  build_j4: "make -s -C {build_dir} clean >/dev/null 2>&1; make -s -C {build_dir} -j 4 >/dev/null 2>&1"
+  build_j10: "make -s -C {build_dir} clean >/dev/null 2>&1; make -s -C {build_dir} -j 10 >/dev/null 2>&1"
+  # 4 processes streaming over 256 MiB each (src/cpu/shared_vs_partitioned.py's vm worker), a fixed number of
+  # passes calibrated at the start so that one worker alone takes about vm_seconds (R4 on #133: stress-ng
+  # --vm-ops has no known length)
+  vm4: "{python} {repo}/src/cpu/shared_vs_partitioned.py --tool-worker vm 4 {vm_work}"

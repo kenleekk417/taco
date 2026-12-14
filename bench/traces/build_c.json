@@ -1,0 +1,60 @@
+{
+  "session": "build_c",
+  "repo": "bench/toy_repos/c_build",
+  "description": "Fix a failing unit test in a mid-size C project whose full build and test suite take about a minute each: build, test, search, edit, rebuild, retest, then a clean rebuild and full test before finishing.",
+  "note": "Same task as toy_c, with tools long enough for a tool-aware scheduler to act on (toy_c's tools add up to about 2.6 s). est_seconds measured by bench/measure_tools.py on R5's server (run 1, 2026-11-25_r1/08_measure_tools, median of 3, all cores); the test runs were measured as `make test` with its 4 shards at once, which `make -j4 test` keeps. Tool length is set by FILES and REPS in bench/toy_repos/c_build/Makefile. Every tool states its parallelism (-j4); build_c_heavy.json is the same task with every tool on all 10 cores.",
+  "turns": [
+    {
+      "user": "You are working in a C project in the current directory. One of the unit tests fails. Build the project with make -j4, run the test suite with make test, find the cause of the failure, fix it in the source, and check that every test passes before you finish.",
+      "tool": {
+        "cmd": "make -j4",
+        "cwd": "bench/toy_repos/c_build",
+        "est_seconds": 85.33
+      }
+    },
+    {
+      "user": null,
+      "tool": {
+        "cmd": "make -j4 test",
+        "cwd": "bench/toy_repos/c_build",
+        "est_seconds": 53.54
+      }
+    },
+    {
+      "user": null,
+      "tool": {
+        "cmd": "grep -rn 'count_above' src tests",
+        "cwd": "bench/toy_repos/c_build",
+        "est_seconds": 0.07
+      }
+    },
+    {
+      "user": null,
+      "tool": {
+        "cmd": "sed -i.bak 's/a\\[i\\] >= threshold/a[i] > threshold/' src/stats.c && make -j4",
+        "cwd": "bench/toy_repos/c_build",
+        "est_seconds": 0.37
+      }
+    },
+    {
+      "user": null,
+      "tool": {
+        "cmd": "make -j4 test",
+        "cwd": "bench/toy_repos/c_build",
+        "est_seconds": 53.49
+      }
+    },
+    {
+      "user": "Before you finish, do a clean rebuild of the whole project from scratch and run the complete test suite once more, so that we know the fix does not depend on any stale object files left from earlier builds.",
+      "tool": {
+        "cmd": "make clean && make -j4 && make -j4 test",
+        "cwd": "bench/toy_repos/c_build",
+        "est_seconds": 138.87
+      }
+    },
+    {
+      "user": "Good. Now write a short summary of the bug you found, the exact change you made to fix it, and why the clean rebuild and the full test run confirm that the fix is correct.",
+      "tool": null
+    }
+  ]
+}

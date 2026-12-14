@@ -1,0 +1,383 @@
+TACO's changes to HybriMoE 508a85b, on top of hybrimoe-expert-fixes.patch.
+With both patches, ktransformers/ is file by file the same as the commit of our HybriMoE fork that
+the experiments ran (f41c006). Checked on a clean export of 508a85b.
+
+CPU side:
+1. local_chat.py: --cpu_infer, the number of CPU threads for the expert pool.
+2. cpu_backend/backend.{h,cpp}: optional pinning of the expert pool. EXPERT_CORES gives the core
+   list; EXPERT_PIN_MODE=core (default) pins thread i to one core, EXPERT_PIN_MODE=set lets
+   every thread run on the whole list. Without EXPERT_CORES nothing changes.
+3. cpu_backend/backend.{h,cpp}, cpuinfer.h, ext_bindings.cpp, operators/cpuinfer.py: the runtime
+   thread cap and core set that TACO's CPU side calls: set_active_threads, active_threads,
+   max_threads, set_cores.
+
+GPU side:
+4. operators/linear.py, KLinearMarlin.forward: the padded input is created with torch.zeros,
+   not torch.empty. The 4-bit GPU kernel reads the whole padded buffer. On fresh memory
+   the padding is zero, but once GPU memory is freed and reused it can hold NaN, and the output
+   then becomes one repeated token. TACO frees and reuses GPU memory, so it needs this fix.
+5. operators/linear.py, KLinearMarlin.move: also clears `weight`, which is the same tensor as
+   marlin_q_w. Without it the packed weights of every expert stay on the GPU although
+   nothing reads them (6.7 GiB for DeepSeek-V2-Lite), so the cache size hardly changes GPU memory.
+
+Not in this patch: the llama.cpp submodule pin (a94e6ff8). scripts/setup_hybrimoe.sh checks it out.
+
+Apply in the HybriMoE checkout, after hybrimoe-expert-fixes.patch:
+    git apply third_party/hybrimoe/hybrimoe-taco-changes.patch
+The C++ files changed, so rebuild HybriMoE afterwards.
+
+diff --git a/ktransformers/ktransformers_ext/cpu_backend/backend.cpp b/ktransformers/ktransformers_ext/cpu_backend/backend.cpp
+index a254db9..1bfd79c 100644
+--- a/ktransformers/ktransformers_ext/cpu_backend/backend.cpp
++++ b/ktransformers/ktransformers_ext/cpu_backend/backend.cpp
+@@ -10,6 +10,13 @@
+ 
+ #include "backend.h"
+ 
++#include <cstdlib>
++#include <cstring>
++#ifdef __linux__
++#include <pthread.h>
++#include <sched.h>
++#endif
++
+ #ifdef USE_NUMA
+ #include <numa.h>
+ #include <numaif.h>
+@@ -18,9 +25,67 @@ thread_local int Backend::numa_node = -1;
+ #endif
+ 
+ thread_local int Backend::thread_local_id = -1;
++thread_local int Backend::seen_cores_epoch_ = 0;
++
++std::vector<int> Backend::parse_core_list(const char* s) {
++    std::vector<int> cores;
++    if (s == nullptr) return cores;
++    std::string str(s);
++    size_t pos = 0;
++    while (pos < str.size()) {
++        size_t comma = str.find(',', pos);
++        std::string item = str.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
++        size_t dash = item.find('-');
++        if (!item.empty()) {
++            if (dash == std::string::npos) {
++                cores.push_back(std::atoi(item.c_str()));
++            } else {
++                int lo = std::atoi(item.substr(0, dash).c_str());
++                int hi = std::atoi(item.substr(dash + 1).c_str());
++                for (int c = lo; c <= hi; c++) cores.push_back(c);
++            }
++        }
++        if (comma == std::string::npos) break;
++        pos = comma + 1;
++    }
++    return cores;
++}
++
++// Pin the calling thread. Thread 0 is the TaskQueue thread (it calls do_work_stealing_job),
++// threads 1.. are the pool workers.
++// EXPERT_PIN_MODE=core (default): thread i gets only pin_cores_[i % n].
++// EXPERT_PIN_MODE=set: every thread may run on any core in pin_cores_ (the OS still moves threads
++// away from busy cores; on a shared machine hard per-core pinning was 10-20x slower).
++void Backend::pin_current_thread(int thread_id) {
++#ifdef __linux__
++    if (pin_cores_.empty()) return;
++    int core = pin_cores_[thread_id % pin_cores_.size()];
++    cpu_set_t set;
++    CPU_ZERO(&set);
++    if (pin_whole_set_) {
++        for (int c : pin_cores_) CPU_SET(c, &set);
++    } else {
++        CPU_SET(core, &set);
++    }
++    int rc = pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
++    if (rc != 0) {
++        fprintf(stderr, "[cpu_backend] pinning thread %d to core %d failed: %s\n", thread_id, core, strerror(rc));
++    }
++#else
++    (void)thread_id;
++#endif
++}
+ 
+ Backend::Backend(int max_thread_num) {
+     max_thread_num_ = max_thread_num;
++    active_threads_.store(max_thread_num_, std::memory_order_relaxed);
++    pin_cores_ = parse_core_list(std::getenv("EXPERT_CORES"));
++    const char* mode = std::getenv("EXPERT_PIN_MODE");
++    pin_whole_set_ = mode != nullptr && std::strcmp(mode, "set") == 0;
++    if (!pin_cores_.empty()) {
++        fprintf(stderr, "[cpu_backend] pinning %d threads to %zu cores from EXPERT_CORES=%s (mode %s)\n",
++                max_thread_num_, pin_cores_.size(), std::getenv("EXPERT_CORES"), pin_whole_set_ ? "set" : "core");
++    }
+     thread_state_.resize(max_thread_num_);
+     for (int i = 0; i < max_thread_num_; i++) {
+         thread_state_[i].curr = std::make_unique<std::atomic<int>>();
+@@ -47,6 +112,59 @@ Backend::~Backend() {
+ 
+ int Backend::get_thread_num() { return max_thread_num_; }
+ 
++void Backend::set_active_threads(int n) {
++    if (n < 1) n = 1;
++    if (n > max_thread_num_) n = max_thread_num_;
++    active_threads_.store(n, std::memory_order_release);
++}
++
++int Backend::get_active_threads() const {
++    return active_threads_.load(std::memory_order_acquire);
++}
++
++bool Backend::set_cores(const std::string& cores) {
++    std::vector<int> list = parse_core_list(cores.c_str());
++    if (!cores.empty() && list.empty()) return false;
++#ifdef __linux__
++    for (int c : list) {
++        if (c < 0 || c >= CPU_SETSIZE) return false;
++    }
++#endif
++    {
++        std::lock_guard<std::mutex> lock(cores_mu_);
++        new_cores_ = list;
++    }
++    cores_epoch_.fetch_add(1, std::memory_order_acq_rel);
++    return true;
++}
++
++// Called by every pool thread (and thread 0) at safe points: when a worker wakes up and
++// before thread 0 hands out a job. Cheap when nothing changed (one atomic load).
++void Backend::maybe_repin() {
++    int epoch = cores_epoch_.load(std::memory_order_acquire);
++    if (epoch == seen_cores_epoch_) return;
++    seen_cores_epoch_ = epoch;
++#ifdef __linux__
++    std::vector<int> list;
++    {
++        std::lock_guard<std::mutex> lock(cores_mu_);
++        list = new_cores_;
++    }
++    cpu_set_t set;
++    CPU_ZERO(&set);
++    if (list.empty()) {
++        int n = (int)std::thread::hardware_concurrency();
++        for (int c = 0; c < n && c < CPU_SETSIZE; c++) CPU_SET(c, &set);
++    } else {
++        for (int c : list) CPU_SET(c, &set);
++    }
++    int rc = pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
++    if (rc != 0) {
++        fprintf(stderr, "[cpu_backend] set_cores: thread %d re-pin failed: %s\n", thread_local_id, strerror(rc));
++    }
++#endif
++}
++
+ void Backend::do_work_stealing_job(int task_num,
+                                    std::function<void(int)> init_func,
+                                    std::function<void(int)> compute_func,
+@@ -54,11 +172,12 @@ void Backend::do_work_stealing_job(int task_num,
+     init_func_ = init_func;
+     compute_func_ = compute_func;
+     finalize_func_ = finalize_func;
++    int active = active_threads_.load(std::memory_order_acquire);
+ #ifdef USE_NUMA
+     // numa node location will be calculated based on the number of threads
+-    thread_num_ = max_thread_num_;
++    thread_num_ = active;
+ #else
+-    thread_num_ = std::min(max_thread_num_, task_num);
++    thread_num_ = std::min(active, task_num);
+ #endif
+     int base = task_num / thread_num_;
+     int remain = task_num % thread_num_;
+@@ -66,6 +185,12 @@ void Backend::do_work_stealing_job(int task_num,
+ 
+     // 为主线程设置 thread_local_id
+     thread_local_id = 0;
++    static thread_local bool main_pinned = false;
++    if (!main_pinned) {
++        pin_current_thread(0);
++        main_pinned = true;
++    }
++    maybe_repin();
+ 
+     for (int i = 1; i < thread_num_; i++) {
+         thread_state_[i].curr->store(thread_state_[i - 1].end,
+@@ -132,10 +257,12 @@ void Backend::process_tasks(int thread_id) {
+ void Backend::worker_thread(int thread_id) {
+     auto start = std::chrono::steady_clock::now();
+     thread_local_id = thread_id; // 设置线程本地变量
++    pin_current_thread(thread_id);
+     while (true) {
+         ThreadStatus status =
+             thread_state_[thread_id].status->load(std::memory_order_acquire);
+         if (status == ThreadStatus::WORKING) {
++            maybe_repin();
+             process_tasks(thread_id);
+             start = std::chrono::steady_clock::now();
+         } else if (status == ThreadStatus::WAITING) {
+@@ -146,6 +273,7 @@ void Backend::worker_thread(int thread_id) {
+                     .count();
+             if (duration > 50) {
+                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
++                maybe_repin();
+             }
+         } else if (status == ThreadStatus::EXIT) {
+             return;
+diff --git a/ktransformers/ktransformers_ext/cpu_backend/backend.h b/ktransformers/ktransformers_ext/cpu_backend/backend.h
+index 7a95f27..31d7773 100644
+--- a/ktransformers/ktransformers_ext/cpu_backend/backend.h
++++ b/ktransformers/ktransformers_ext/cpu_backend/backend.h
+@@ -17,6 +17,7 @@
+ #include <mutex>
+ #include <thread>
+ #include <vector>
++#include <string>
+ 
+ enum ThreadStatus {
+     WORKING,
+@@ -35,6 +36,16 @@ class Backend {
+     Backend(int);
+     ~Backend();
+     int get_thread_num();
++    // Runtime thread cap (TACO R1). n = compute threads, the unit of CPUInfer(N): N - 1.
++    // Clamped to [1, get_thread_num()]. Stores the cap and returns; the next
++    // do_work_stealing_job uses it. get_thread_num() keeps returning the pool size
++    // because some operators size per-thread buffers with it.
++    void set_active_threads(int n);
++    int get_active_threads() const;
++    // Replace the CPU set every pool thread may run on (same as EXPERT_PIN_MODE=set).
++    // Empty string = no restriction (all online CPUs). Threads re-pin themselves the next
++    // time they wake up or start a job. Returns false if the list could not be parsed.
++    bool set_cores(const std::string& cores);
+     void do_work_stealing_job(int, std::function<void(int)>,
+                               std::function<void(int)>,
+                               std::function<void(int)>);
+@@ -42,8 +53,22 @@ class Backend {
+     static thread_local int numa_node;
+     #endif
+     static thread_local int thread_local_id;
++    // Cores from EXPERT_CORES (e.g. "0-11" or "0,2,4"); empty = no pinning (HybriMoE default).
++    const std::vector<int>& pin_cores() const { return pin_cores_; }
+ 
+   private:
++    std::vector<int> pin_cores_;
++    bool pin_whole_set_ = false;
++    std::atomic<int> active_threads_{0};
++    // set_cores writes new_cores_ under cores_mu_ and bumps cores_epoch_;
++    // each thread compares its own epoch and re-pins when it changed.
++    std::mutex cores_mu_;
++    std::vector<int> new_cores_;
++    std::atomic<int> cores_epoch_{0};
++    static thread_local int seen_cores_epoch_;
++    void maybe_repin();
++    static std::vector<int> parse_core_list(const char*);
++    void pin_current_thread(int thread_id);
+     int thread_num_;
+     int max_thread_num_;
+     std::vector<ThreadState> thread_state_; // [thread_num]
+diff --git a/ktransformers/ktransformers_ext/cpu_backend/cpuinfer.h b/ktransformers/ktransformers_ext/cpu_backend/cpuinfer.h
+index a8519b5..0fdb06a 100644
+--- a/ktransformers/ktransformers_ext/cpu_backend/cpuinfer.h
++++ b/ktransformers/ktransformers_ext/cpu_backend/cpuinfer.h
+@@ -65,6 +65,12 @@ public:
+         task_queue_->sync();
+     }
+ 
++    // TACO R1 runtime controls; see Backend. Safe to call from any thread at any time.
++    void set_active_threads(int n) { backend_->set_active_threads(n); }
++    int active_threads() { return backend_->get_active_threads(); }
++    int max_threads() { return backend_->get_thread_num(); }
++    bool set_cores(const std::string& cores) { return backend_->set_cores(cores); }
++
+     void submit_with_cuda_stream(intptr_t user_cuda_stream, std::pair<intptr_t, intptr_t> params) {
+         void (*func)(void*) = (void (*)(void*))params.first;
+         void* args = (void*)params.second;
+diff --git a/ktransformers/ktransformers_ext/ext_bindings.cpp b/ktransformers/ktransformers_ext/ext_bindings.cpp
+index 4a654cc..6b47301 100644
+--- a/ktransformers/ktransformers_ext/ext_bindings.cpp
++++ b/ktransformers/ktransformers_ext/ext_bindings.cpp
+@@ -567,7 +567,11 @@ PYBIND11_MODULE(cpuinfer_ext, m) {
+         .def("submit", &CPUInfer::submit)
+         .def("submit_with_cuda_stream", &CPUInfer::submit_with_cuda_stream)
+         .def("sync", &CPUInfer::sync)
+-        .def("sync_with_cuda_stream", &CPUInfer::sync_with_cuda_stream);
++        .def("sync_with_cuda_stream", &CPUInfer::sync_with_cuda_stream)
++        .def("set_active_threads", &CPUInfer::set_active_threads)
++        .def("active_threads", &CPUInfer::active_threads)
++        .def("max_threads", &CPUInfer::max_threads)
++        .def("set_cores", &CPUInfer::set_cores);
+ 
+     auto linear_module = m.def_submodule("linear");
+     py::class_<LinearConfig>(linear_module, "LinearConfig")
+diff --git a/ktransformers/local_chat.py b/ktransformers/local_chat.py
+index bbc8023..6948ec8 100644
+--- a/ktransformers/local_chat.py
++++ b/ktransformers/local_chat.py
+@@ -199,15 +199,25 @@ if __name__ == "__main__":
+     parser.add_argument("--gguf_path", type=str, default=None)
+     parser.add_argument("--cache_size", type=int, default=None)
+     parser.add_argument("--prefetch_size", type=int, default=None)
++    parser.add_argument("--cpu_infer", type=int, default=None,
++                        help="CPU threads for the expert pool (default: ext.cpu_infer in config.yaml). "
++                             "The C++ pool gets cpu_infer - 1 compute threads plus the TaskQueue thread.")
+     model_path = parser.parse_args().model_path
+     optimize_config_path = parser.parse_args().optimize_config_path
+     load_size = parser.parse_args().cache_size
+     prefetch_size = parser.parse_args().prefetch_size
+     gguf_path = parser.parse_args().gguf_path
++    cpu_infer = parser.parse_args().cpu_infer
++    extra_args = {}
++    if cpu_infer is not None:
++        if cpu_infer < 2:
++            parser.error("--cpu_infer must be at least 2 (one TaskQueue thread + at least one worker)")
++        extra_args["cpu_infer"] = cpu_infer
+     local_chat(
+         model_path=model_path,
+         optimize_config_path=optimize_config_path,
+         gguf_path=gguf_path,
+         load_size=load_size,
+         prefetch_size=prefetch_size,
++        **extra_args,
+     )
+diff --git a/ktransformers/operators/cpuinfer.py b/ktransformers/operators/cpuinfer.py
+index bf66efb..98dc44d 100644
+--- a/ktransformers/operators/cpuinfer.py
++++ b/ktransformers/operators/cpuinfer.py
+@@ -747,5 +747,18 @@ class CPUInfer:
+     def sync_with_cuda_stream(self, current_cuda_stream):
+         CPUInfer.cpuinfer.sync_with_cuda_stream(current_cuda_stream)
+ 
++    # TACO R1: runtime thread cap and core set (compute threads = thread_num - 1).
++    def set_active_threads(self, n):
++        CPUInfer.cpuinfer.set_active_threads(n)
++
++    def active_threads(self):
++        return CPUInfer.cpuinfer.active_threads()
++
++    def max_threads(self):
++        return CPUInfer.cpuinfer.max_threads()
++
++    def set_cores(self, cores):
++        return CPUInfer.cpuinfer.set_cores(cores)
++
+ 
+         
+diff --git a/ktransformers/operators/linear.py b/ktransformers/operators/linear.py
+index 7e1a93d..8bad218 100644
+--- a/ktransformers/operators/linear.py
++++ b/ktransformers/operators/linear.py
+@@ -500,7 +500,7 @@ class KLinearMarlin(KLinearBase):
+         x = x.reshape(-1, orig_shape[-1])
+         x = x.reshape(-1, x.shape[-1])
+         if self.padding:
+-            padding_input=torch.empty(x.shape[0], self.in_features, device=x.device, dtype=x.dtype)
++            padding_input=torch.zeros(x.shape[0], self.in_features, device=x.device, dtype=x.dtype)
+             padding_input[:,:self.orin_in_features] = x
+             x = padding_input
+         marlin_s = self.marlin_s.to(x.dtype)
+@@ -541,6 +541,7 @@ class KLinearMarlin(KLinearBase):
+     def move(self):
+         marlin_q_w = self.marlin_q_w
+         self.marlin_q_w = None
++        self.weight = None  # same tensor; without this every expert stays on the GPU
+         return marlin_q_w
+ 
+     def restore(self, all_w):

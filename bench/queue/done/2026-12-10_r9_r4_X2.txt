@@ -1,0 +1,26 @@
+# 2026-12-10 (the night of 12/09): X2 of #174 (R4). Does TACO beat the strongest static configuration on each
+# placement, within one night? Four sessions, the setting of the 12/04 night (#186): build_c_heavy x4, parallel,
+# stagger 30 s, cache 16, gpu_mem_budget 6300 MiB, --smt_probe --phase_times, 3 repeats.
+#   job                   placement  policy     cpu_infer
+#   static_4              HSS        HybriMoE   8    the submitted baseline
+#   static_cpu2_4         HSS        HybriMoE   2    HSS at its tuned thread count
+#   taco_share_cpu2_4     HSS        TACO       2    share_tools, GPU side on (4.2's TACO)
+#   cpuexp_4              all CPU    HybriMoE   8    every decode expert on the CPU (--experts cpu)
+#   taco_cpuexp_repin_4   all CPU    TACO       8    share_tools, GPU side off, decoding thread on CPU 9 with its
+#                                                    sibling free (CORES 0-8,20-28) and --repin_each_turn
+# The first four lines are those of 2026-12-04_r9_r3_taco_full, unchanged. The fifth is its taco_cpuexp_pin_4 plus
+# --repin_each_turn (#188): on 12/04 other threads shared the pinned CPU and the decoding thread waited 322 s per
+# run for it. No whole-step graph: it does not reproduce the eager all-CPU tokens yet (#187).
+# Read with Welch's test within the night, on wall time first: taco_share_cpu2_4 against static_cpu2_4, and
+# taco_cpuexp_repin_4 against cpuexp_4.
+# Expected about 6 h (67 to 78 min per job on 12/04); at most 10 h.
+commit 22812efce83a176458fde794661baaaa3d5ff659
+
+env MACHINE_CONFIG=r5
+static_4              | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 8 --policy static --tag "static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+static_cpu2_4         | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy static --tag "static_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+taco_share_cpu2_4     | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=true --tag "taco share cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-9,20-29
+cpuexp_4              | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 8 --policy static --experts cpu --tag "static cpu experts s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-8,20-28
+taco_cpuexp_repin_4   | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 8 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "taco share pin9 repin cpu experts s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

@@ -1,0 +1,31 @@
+# What one machine's GPU side can do (R2, issue #50 section 5): copy speed over PCIe, KV moves
+# through the real GpuSide, and the GPU-side correctness check on the real model.
+# Read by bench/r2_gpu_machine.sh. One RTX 3090 with nothing else on it; about 20 minutes.
+
+cache_size: 16              # experts per layer on the GPU for the check (the golden setting)
+prefetch_size: 0
+
+# 1. bench/pcie_bandwidth.py: pinned host memory <-> GPU, each direction and both
+pcie:
+  total_mib: 256            # copied per direction per run
+  chunks_mib: "0.25,1,4,16,64,256"
+  runs: 5
+
+# 2. src/gpu/bench_kv_move.py: offload_kv / prefetch_kv of whole sessions, GPU idle and busy
+kv_move:
+  tokens: [8192, 32768]     # KV sizes: 243 and 972 MiB
+  chunk_mb: [0, 1, 4, 16]   # copy_chunk_mb values; 0 = a whole KV queued at once
+  reps: 5
+
+# 3. scripts/generate_tokens.py (reference on this machine), then src/gpu/check_gpu_side.py
+check:
+  prompts: 3                # first golden prompts; check_gpu_side.py uses three
+  max_new_tokens: 128
+  cycles: 1000              # leak check: offload, grow, shrink, prefetch
+  resize_runs: 3            # generations while the cache is resized
+
+# --smoke: every step once and short, to see that it runs. The numbers are not measurements.
+smoke:
+  pcie: {total_mib: 32, chunks_mib: "1,4", runs: 1}
+  kv_move: {tokens: [2048], chunk_mb: [0, 4], reps: 1}
+  check: {max_new_tokens: 16, cycles: 20, resize_runs: 1}

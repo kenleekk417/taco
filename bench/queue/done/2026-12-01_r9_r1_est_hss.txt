@@ -1,0 +1,33 @@
+# 2026-12-01_r9_r1_est_hss (R1): the three rows moved out of run 4, night of 11/30. Sorts after R4's
+# 2026-12-01_r4_* queues (#121) and after tool_aware_1 (#112), so a cut-off night loses this one first.
+# Why: run 4 gave its slot to the cpu_infer 2 queue (#104); these rows are 5.4's and 5.6's open \todo's on #119:
+#   ta_ref_4      tool_aware_4 = run 4's est_oracle_4 line, repeats 4-6: the same night's reference for the three
+#                 rows below (#105's rule; runs moved up to 2.7% in wall time between nights).
+#   no_hss_4      thread_aware_hss=false: HybriMoE's fixed CPU/GPU split constants whatever the thread count
+#                 (Fig. 6's fourth bar).
+#   est_half_4    every est_seconds times 0.5 (make_traces.py scale-est): Table 3's "Halved" row, next to run 4's
+#                 exact (est_oracle_4) and absent (est_free_4).
+#   ta_r5table_4  --cost-table with R5's own table (run 1, 15_cost_model): the policy as it would be after #98;
+#                 differs from devbox's table at 3 expert threads only (R2 and R3 on #98).
+# All at 4 sessions on build_c_heavy, cpu_infer 8 (Fig. 6 and Table 3 are at the default pool, like runs 2-4),
+# budget 6300 MiB, --cache_size 16, sessions 30 s apart, 3 repeats. Each line is run 4's est_oracle_4 line with
+# one change. Order: the reference, then Fig. 6's bar, then Table 3's row, then the cost table (#98).
+# Commit: 78b3fec, run 4's (has use_estimates, make_traces.py scale-est and --cost-table).
+# Expected about 4 h 55 min (run 4: est_oracle_4 72.8 min); at most 6 h 40 min (sum of the limits).
+commit 78b3fec7998433a28b11369fa6608140877f9805
+env MACHINE_CONFIG=r5
+
+# 0. Preflight: load, one thread change, one turn, one KV offload and prefetch.
+preflight     | 20m | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --preflight
+
+# 1. Same-night reference: tool_aware at 4 sessions with exact estimates, repeats 4-6.
+ta_ref_4      | 95m | for r in 4 5 6; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "est oracle s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 2. Fig. 6: the split without thread-aware scaling.
+no_hss_4      | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --set thread_aware_hss=false --tag "no_hss s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 3. Table 3: estimates cut to half.
+est_half_4    | 95m | python bench/make_traces.py scale-est bench/traces/build_c_heavy.json 0.5 -o $JOB_DIR/build_c_heavy_half.json && for r in 1 2 3; do python -m src.driver.driver $JOB_DIR/build_c_heavy_half.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "est x0.5 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 4. #98: R5's own cost table.
+ta_r5table_4  | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --cost-table results/2026-11-25_r1/15_cost_model/2026-11-25_r1_cost_table_r5.json --tag "tool_aware r5table s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

@@ -1,0 +1,38 @@
+# Fig. 5b (issue #11): decode speed against the GPU expert cache, with and without a tool.
+# Read by bench/sweep.py (started through bench/sweep_gpu_mem.sh). R4 writes it, R2 runs it.
+
+sweep:
+  param: cache_size         # experts per layer kept on the GPU; fixed at model load, so one process per value
+  values: [8, 16, 32, 64]   # below 6 the output is wrong (docs/decisions.md); 64 = every expert on the GPU
+
+# Feature flags (docs/workflow.md, "Feature flags"). static = unmodified HybriMoE, every flag off.
+# Variants with a flag on need R3's driver and are skipped until it is on main.
+variants:
+  static: {scheduler_policy: static}
+  reactive: {scheduler_policy: reactive, tool_aware_gpu: true}
+  tool_aware: {scheduler_policy: tool_aware, tool_aware_gpu: true}
+
+# Run in this order in every round. threads: tool threads ('all' = physical cores).
+conditions:
+  - {tool: none}
+  - {tool: vm, threads: 4}
+  - {tool: build, threads: 4}
+
+prompt: "Explain in detail how a CPU cache hierarchy works: L1, L2, L3, cache lines, associativity, replacement and write policies, with a worked example for each."
+decode_tokens: 128
+runs: 5
+warmup_runs: 1
+tool_warmup_s: 3
+cooldown_s: 2
+
+cache_size: 16              # swept here
+prefetch_size: 0
+cpu_infer: auto             # min(10, physical cores)
+
+tools:
+  cpu: "stress-ng --cpu {n} --timeout 3600s"
+  vm: "stress-ng --vm {n} --vm-bytes 1G --timeout 3600s"
+  build: "while :; do make -s -C {build_dir} clean >/dev/null 2>&1; make -s -C {build_dir} -j {n} >/dev/null 2>&1; done"
+fallback_tools:
+  cpu: "{python} bench/stressors.py cpu {n}"
+  vm: "{python} bench/stressors.py vm {n} --bytes 1G"

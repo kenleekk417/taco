@@ -1,0 +1,32 @@
+# devbox (CSIE workstation): development machine, fallback for measurements (issue #50).
+# Read by scripts/machine_config.py.
+
+machine: devbox
+cpu: 2x Xeon Gold 5118 (Skylake, AVX-512, no VNNI), 24 cores / 48 threads, 2 NUMA nodes
+gpus: 4x RTX 4090 + 2x RTX 3090, all on NUMA node 0
+
+numa_node: 0
+cores: 0-11,24-35               # every CPU of node 0: 12 physical cores and their hyperthreads
+physical_cores: 12
+# cgroup cpu.max 1600000/100000: at most 16 CPUs busy per user. Going over it throttles the whole
+# process group and distorts latency, so expert threads + tool threads must stay at or below 16.
+cpu_quota: 16
+
+# The RTX 3090 the golden outputs were made on: GPU 4 (tests/golden/README.md). nvidia-smi lists 0-3
+# as RTX 4090 and 4-5 as RTX 3090, so 4 is an RTX 3090 in either numbering (R4, #50).
+cuda_visible_devices: "4"
+cuda_device_order: PCI_BUS_ID
+torch_cuda_arch_list: "8.6;8.9"
+work: ${HOME}/taco-work
+
+all_experiments:
+  cpu_infer: auto               # min(10, 12) = 10, HybriMoE's default
+
+experiments:
+  sweep_cores:
+    sweep: {values: [2, 4, 8, all]}        # all = 12; 12 + 4 tool threads = 16, the quota
+  tool_slowdown:
+    levels: [0, 2, 4, 6]                   # 10 expert threads + 6 = 16; 8 and all would go over the quota
+  tool_slowdown_build:
+    levels: [0, 2, 4, 6]                   # as tool_slowdown
+  sweep_gpu_mem: {}

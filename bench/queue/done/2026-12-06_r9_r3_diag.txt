@@ -1,0 +1,34 @@
+# 2026-12-06 (the night of 12/05): three questions from taco_full (#186), one run each unless stated (R3).
+# 1. Why is prefill slower with every decode expert on the CPU (05/15: 411 and 596 tokens/s against 679 for
+#    HSS)? --prefill_split counts, per turn, the prefill's routed experts found in the GPU cache or not and
+#    where HSS ran them (turn_stats pf_cached / pf_uncached / pf_cpu / pf_gpu). If the cache is colder after
+#    all-CPU decoding, pf_cached / (pf_cached + pf_uncached) drops against the HSS run.
+# 2. Who shares the pinned decoding CPU? With --pin_decode and every expert on the CPU (14, 04) the decoding
+#    thread waited 322-391 s per run for its own CPU, against 0.1-8 s with HSS. --thread_census logs per turn
+#    the CPU time of threads allowed on the pinned CPU (census_pin_*) and names them in output.txt; the
+#    hypothesis is a thread started by the decoding thread while pinned (it inherits the CPU).
+#    --repin_each_turn moves such threads off at every turn: the fix, run twice.
+#    Every pinned job also records what else ran on the pinned CPU and its sibling (census_cpu_foreign_s,
+#    census_cpu_irq_s: other threads or processes, kernel threads, interrupts), the CPU's clock and the time
+#    in Python's garbage collector; the re-pin moves new threads within one decode step.
+#    clean_taco_all_4: the re-pin plus --gc_off, without --smt_probe (which reads /proc every step on the
+#    decoding thread): the version with nothing of ours on or near the decoding thread. Twice.
+# 3. GIL and priority. census_py_run_s bounds how long other Python threads could hold the GIL during a
+#    turn. --decode_nice -10 raises the decoding thread's priority; without CAP_SYS_NICE the engine prints
+#    that it could not and the job is a plain HSS run.
+# node_mem: what fills node 1's memory (12/03: 1.2 GB free of 31.5 GB, used 1 GB in all): per-node page cache
+# against anonymous memory, and the largest processes. One minute.
+# Expected about 4 h (nine 4-session runs of 20-25 min, one probe); at most 5 h.
+commit d84a0c4ed2259d373f398883ffcb25eaf7afd17b
+
+env MACHINE_CONFIG=r5
+node_mem              | 5m  | numactl --hardware && free -m && for n in 0 1; do echo "node $n"; grep -E "MemTotal|MemFree|FilePages|AnonPages|Shmem:|Active\(file\)|Inactive\(file\)" /sys/devices/system/node/node$n/meminfo; done && ps -eo pid,user,rss,etime,comm --sort=-rss | head -15
+env CORES=0-9,20-29
+census_static_4       | 1h  | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 8 --policy static --thread_census --prefill_split --tag "census static s4" --log $JOB_DIR/events_r1.jsonl
+census_cpuexp_4       | 1h  | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 8 --policy static --experts cpu --thread_census --prefill_split --tag "census static cpu experts s4" --log $JOB_DIR/events_r1.jsonl
+nice_decode_static_4  | 1h  | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 8 --policy static --decode_nice -10 --thread_census --tag "nice -10 decoding static s4" --log $JOB_DIR/events_r1.jsonl
+env CORES=0-8,20-28
+census_taco_all_4     | 1h  | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --cpu_infer 8 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --full_graph --pin_decode 9 --reserve_sibling --pin_outside --thread_census --prefill_split --tag "census taco all s4" --log $JOB_DIR/events_r1.jsonl
+repin_taco_all_4      | 2h  | for r in 1 2; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --cpu_infer 8 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --full_graph --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --thread_census --prefill_split --tag "repin taco all s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+repin_taco_cpuexp_4   | 1h  | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 8 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --thread_census --prefill_split --tag "repin taco cpu experts s4" --log $JOB_DIR/events_r1.jsonl
+clean_taco_all_4      | 2h  | for r in 1 2; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --full_graph --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --gc_off --thread_census --prefill_split --tag "clean taco all s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

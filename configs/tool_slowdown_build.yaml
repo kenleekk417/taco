@@ -1,0 +1,25 @@
+# Fig. 1's build line, rerun (#69, R4's decision of 11/25): configs/tool_slowdown.yaml with the
+# llama.cpp build replaced by build_c's `make -j {n}`. In tool_slowdown's decode window (3-31 s
+# after the tool starts, every condition from `make clean`) the llama.cpp build kept 1.6-1.7 CPUs
+# busy at any -j; build_c compiles 160 generated files, so it is parallel from its first second,
+# and it is the tool the traces run. cpu and vm keep run 1's rows (12_tool_slowdown).
+#
+# TOOL_BUILD_DIR must point at a copy of bench/toy_repos/c_build (not the repo's own tree):
+#   cp -r bench/toy_repos/c_build $JOB_DIR/c_build && TOOL_BUILD_DIR=$JOB_DIR/c_build bash bench/tool_slowdown.sh --config ...
+# Everything else as in configs/tool_slowdown.yaml, so the rows compare with run 1's.
+
+prompt: "Explain in detail how a CPU cache hierarchy works: L1, L2, L3, cache lines, associativity, replacement and write policies, with a worked example for each."
+decode_tokens: 128
+runs: 5
+warmup_runs: 1
+tool_warmup_s: 3
+cooldown_s: 2
+
+cache_size: 16
+prefetch_size: 0
+cpu_infer: auto
+
+levels: [0, 2, 4, 6, 8, all]   # as run 1 on R5's server (configs/machines/r5.yaml sets this for tool_slowdown only)
+
+tools:
+  build: "while :; do make -s -C {build_dir} clean >/dev/null 2>&1; make -s -C {build_dir} -j {n} >/dev/null 2>&1; done"

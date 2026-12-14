@@ -1,0 +1,7 @@
+# 2026-12-03 (R1): read-only probe of RDT (cache / memory-bandwidth allocation), SMT siblings, frequency
+# control and perf counters on R5's server, for the rebuttal plan on #105. About 10 s, changes nothing.
+# Named to run after 2026-12-03_r9_r3_fixes. commit main: the probe needs no fixed code.
+commit main
+
+env MACHINE_CONFIG=r5
+rdt_probe | 5m | bash bench/rdt_probe.sh

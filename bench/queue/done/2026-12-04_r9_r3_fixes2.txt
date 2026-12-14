@@ -1,0 +1,41 @@
+# 2026-12-04_r9_r3_fixes2 (R3's jobs; file by R4): the seven jobs that #161 and #167 added to
+# 2026-12-03_r9_r3_fixes.txt after that queue had started (20:34 on 12/02), so they did not run. The
+# job, env and commit lines are R3's, unchanged; a published queue is skipped under its old name, hence
+# this file. Main cell where a job says so: 4 sessions on build_c_heavy, 30 s apart, budget 6300 MiB,
+# --cache_size 16, cpu_infer 8, 3 repeats.
+#   1-2.   HSS kept, CUDA graphs for the rest (src/gpu/layer_graphs.py, --layer_graphs): each decoder
+#         layer's attention and norms replayed from a graph, the MoE (gate, HSS, loads, CPU and GPU
+#         experts) eager. lg_tokens first checks that the graphs change no token (plain run and
+#         graphed run of tests/golden/prompts.jsonl compared; the job fails below 0.99 match); then
+#         layer_graphs is graph_off's sweep with the graphs on. layer_graphs against graph_off = what
+#         graphing everything outside the MoE saves, with and without tools. The capture (once per run,
+#         a new KV cache each time) is inside decode_s; the CSV's graph_capture_s says how long.
+#   3-7.   two fixes in the main cell, each against a control of the same night (3 repeats each,
+#         --phase_times --smt_probe everywhere, so every run also says where the decoding thread ran):
+#           ta_4            TACO as in #155 (control)
+#           ta_pin9_4       TACO with the decoding thread alone on a physical core: the job's CORES leave
+#                           CPU 9 and its sibling 29 out (experts, tools and TACO's core groups never use
+#                           them) and decoding runs pinned on CPU 9 (--pin_decode 9 --reserve_sibling
+#                           --pin_outside). TACO and the experts have 9 physical cores instead of 10.
+#           static_4        HybriMoE (control, also the SMT probe of the static policy)
+#           static_node1_4  HybriMoE with every tool on the other socket, NUMA node 1 (CPUs 10-19,30-39
+#                           and its memory: bench/make_traces.py node 1), so a tool shares no core, L3,
+#                           memory controller or turbo budget with the engine. Static policy: TACO's
+#                           taskset would be overridden. Node 1 has 32 GB.
+#           pin_free_4      HybriMoE with decoding pinned on CPU 9 and 29 kept free (SMT, static policy)
+#         ta_pin9_4 against ta_4 and static_node1_4 against static_4 are the numbers for the paper.
+# Expected about 7 h 15 min (layer graphs 20 + 15 min, driver jobs 80 min each); at most 9 h 5 min. Jobs
+# 3-7 are the paper's; if the night is short, R5 may stop after 6 and leave 7 (R3, #167).
+# Not yet run on the server (R3, #167): numactl moving a tool to node 1, and decoding outside CORES.
+commit 909f8abec0fe5724f9db948caeaec22cf145d39e
+env MACHINE_CONFIG=r5
+
+lg_tokens       | 40m | python scripts/generate_tokens.py < tests/golden/prompts.jsonl > $JOB_DIR/eager.jsonl && python scripts/generate_tokens.py --layer_graphs < tests/golden/prompts.jsonl > $JOB_DIR/graphs.jsonl && python scripts/compare_tokens.py tests/golden/outputs.jsonl $JOB_DIR/eager.jsonl; python scripts/compare_tokens.py $JOB_DIR/eager.jsonl $JOB_DIR/graphs.jsonl
+layer_graphs    | 30m | bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --layer_graphs && cp results/*_tool_slowdown*.csv $JOB_DIR/
+ta_4            | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --phase_times --smt_probe --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "ta s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-8,20-28
+ta_pin9_4       | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --phase_times --smt_probe --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --pin_decode 9 --reserve_sibling --pin_outside --tag "ta pin9 free s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-9,20-29
+static_4        | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --phase_times --smt_probe --policy static --tag "static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+static_node1_4  | 95m | python bench/make_traces.py node bench/traces/build_c_heavy.json 1 -o $JOB_DIR/build_c_heavy_node1.json && numactl --hardware | head -4 && for r in 1 2 3; do python -m src.driver.driver $JOB_DIR/build_c_heavy_node1.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --phase_times --smt_probe --policy static --tag "static tools node1 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+pin_free_4      | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --phase_times --smt_probe --policy static --pin_decode 9 --reserve_sibling --tag "pin9 free static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

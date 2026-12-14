@@ -1,0 +1,9 @@
+# 2026-12-03 (R1, #174 X0): clock probe on R5's server. Does a CPU-bound tool on *other* cores slow the
+# decoding core through the clock (governor powersave, turbo on, #172)? One ALU-bound worker pinned to
+# cpu 9 (as --pin_decode 9) against stressors on other cores, the far node and the sibling; plus GPU
+# attachment, NUMA and P-state settings. No model, no GPU, no root; about 7 min. Changes nothing.
+# Named to run before 2026-12-04_r9_r3_node1. commit main: the probe needs no fixed code.
+commit main
+
+env MACHINE_CONFIG=r5
+clock_probe | 15m | python3 bench/clock_probe.py --out $JOB_DIR

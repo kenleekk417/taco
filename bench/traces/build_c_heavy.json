@@ -1,0 +1,60 @@
+{
+  "session": "build_c_heavy",
+  "repo": "bench/toy_repos/c_build",
+  "description": "Fix a failing unit test in a mid-size C project whose full build and test suite take about a minute each: build, test, search, edit, rebuild, retest, then a clean rebuild and full test before finishing. Every build and test uses all 10 physical cores of the node, as `make -j$(nproc)` does.",
+  "note": "build_c with every tool on 10 cores: make -j10, and make -j10 test SHARDS=10 MB=100 REPS=410 (10 test shards, one per core). Each shard holds 3 x 100 MB, so a test holds 3 GB like build_c's 4 x 3 x 256 MB, and moves the same bytes (10 x 100 x 410 = 4 x 256 x 400 MB-reps): the same memory work as build_c's test, spread over 10 cores. With the default MB=256 a test would hold 7.5 GiB, 30 GiB at 4 sessions, more than node 0 has next to the model (#83, R4). est_seconds measured by bench/measure_tools.py on R5's server (2026-11-26_r9_r1c/09_measure_heavy, median of 3, all cores): the build takes 38 s with -j10 (85 s with build_c's -j4), each test 53 s like build_c's (same memory work, memory-bandwidth bound). The scheduler gives a tool at most the node's cores minus min_expert_cores (8 of 10).",
+  "turns": [
+    {
+      "user": "You are working in a C project in the current directory. One of the unit tests fails. Build the project with make -j4, run the test suite with make test, find the cause of the failure, fix it in the source, and check that every test passes before you finish.",
+      "tool": {
+        "cmd": "make -j10",
+        "cwd": "bench/toy_repos/c_build",
+        "est_seconds": 37.71
+      }
+    },
+    {
+      "user": null,
+      "tool": {
+        "cmd": "make -j10 test SHARDS=10 MB=100 REPS=410",
+        "cwd": "bench/toy_repos/c_build",
+        "est_seconds": 52.55
+      }
+    },
+    {
+      "user": null,
+      "tool": {
+        "cmd": "grep -rn 'count_above' src tests",
+        "cwd": "bench/toy_repos/c_build",
+        "est_seconds": 0.07
+      }
+    },
+    {
+      "user": null,
+      "tool": {
+        "cmd": "sed -i.bak 's/a\\[i\\] >= threshold/a[i] > threshold/' src/stats.c && make -j10",
+        "cwd": "bench/toy_repos/c_build",
+        "est_seconds": 0.32
+      }
+    },
+    {
+      "user": null,
+      "tool": {
+        "cmd": "make -j10 test SHARDS=10 MB=100 REPS=410",
+        "cwd": "bench/toy_repos/c_build",
+        "est_seconds": 52.55
+      }
+    },
+    {
+      "user": "Before you finish, do a clean rebuild of the whole project from scratch and run the complete test suite once more, so that we know the fix does not depend on any stale object files left from earlier builds.",
+      "tool": {
+        "cmd": "make clean && make -j10 && make -j10 test SHARDS=10 MB=100 REPS=410",
+        "cwd": "bench/toy_repos/c_build",
+        "est_seconds": 90.24
+      }
+    },
+    {
+      "user": "Good. Now write a short summary of the bug you found, the exact change you made to fix it, and why the clean rebuild and the full test run confirm that the fix is correct.",
+      "tool": null
+    }
+  ]
+}

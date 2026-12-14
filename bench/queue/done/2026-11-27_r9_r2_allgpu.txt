@@ -1,0 +1,26 @@
+# 2026-11-27_r9_r2_allgpu (R2): the experiment R1 asked for in #85. "r9" only orders it after run 2
+# (pending queues run in name order). At most 2 h 20 min (sum of the job limits); about 1 h 25 min
+# expected (run 1's 14_sweep_static took 13 min per point with three conditions; here 8 model loads
+# with two conditions each).
+#
+# Question: HybriMoE's split sends about one decode expert in six to the CPU whatever the cache
+# holds (16.7% at 64 slots, 19.9% at 8). Is that expert what a memory-bound tool slows down, and
+# what is a larger cache worth once no expert is on the CPU?
+# One session, no tool vs `stress-ng --vm 4`, HybriMoE as it is (`static`) vs every decode expert on
+# the GPU (`all_gpu`, src/gpu/fixed_order.py), at --cache_size 8 / 16 / 32 / 64: 16 points, 5 runs
+# of 128 tokens each. `cpu_experts` is 0 in every all_gpu row; if it is not, the rows are not valid.
+#
+# No GPU memory budget on purpose: 64 slots do not fit into run 2's 6300 MiB, so these rows are not
+# run-2 settings and do not go into Fig. 5b. Needs GPU 3 with nothing else on it (16 GiB free).
+# Code: this PR's code at its third commit (bench/sweep.py's all_gpu variant, configs/sweep_all_gpu.yaml,
+# and the fix from R1's review: all_gpu keeps HybriMoE's order "cached first, then loaded").
+# Merge this PR with a merge commit (not squash), as #83, so that this sha is on main.
+commit 62c8bca26401b1699efd964d644d31b61a0fc032
+
+env MACHINE_CONFIG=r5
+
+# 1. Two points at 16 slots, 16 tokens each: shows a broken variant before the long job starts.
+all_gpu_smoke | 20m | python scripts/machine_config.py config r5 configs/sweep_all_gpu.yaml -o $JOB_DIR/sweep_all_gpu.yaml && bash bench/sweep_all_gpu.sh --config $JOB_DIR/sweep_all_gpu.yaml --quick --values 16 --out $JOB_DIR/sweep_all_gpu_smoke.csv
+
+# 2. The 16 points.
+all_gpu_sweep | 2h  | python scripts/machine_config.py config r5 configs/sweep_all_gpu.yaml -o $JOB_DIR/sweep_all_gpu.yaml && bash bench/sweep_all_gpu.sh --config $JOB_DIR/sweep_all_gpu.yaml --out $JOB_DIR/sweep_all_gpu.csv

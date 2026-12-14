@@ -1,0 +1,116 @@
+Fix four bugs in HybriMoE 508a85b that give wrong or run-to-run different outputs.
+Found 11/15 on our development machine. Without fixes 1-3, --cache_size 16 answered unrelated text, while
+--cache_size 64 (every expert on the GPU) and plain llama.cpp answered correctly. Without
+fix 4, two runs of the same prompts on the same GPU differed for the three longest prompts.
+
+1. KExpertsCache.HSS (decode): the CPU experts' routing weights are looked up with each
+   expert's position in the cached/uncached list, not its position in the top-k list, so a CPU
+   expert gets another expert's weight whenever the top-k mixes cached and uncached experts.
+2. KExpertsCache.reset_buffer (prefill): after layer L it refills the shared prefill buffer
+   with layer L+2's experts (layer_idx is incremented twice). Layer L+1 then finds no free
+   buffer slot and evicts cached experts it is already using. The prefetch is disabled; each
+   layer loads its own uncached experts into the buffer.
+3. KExpertsCache.load_expert_weights (decode): to load an uncached expert it may evict a cached
+   expert that the same step is using. The new weights are copied into that slot on the copy
+   stream while the compute stream may still read it. Experts in use are no longer evicted.
+4. triton_attention.py, decode attention stage 1: with num_stages=2, Triton 3.0.0 prints
+   "error: operation scheduled before its operands" while compiling the KV loop, and the
+   kernel gives run-to-run different results once the loop runs more than once. num_stages=1
+   (no software pipelining) made 2 runs x 10 prompts match exactly on an RTX 3090.
+
+Apply in the HybriMoE checkout: git apply third_party/hybrimoe/hybrimoe-expert-fixes.patch
+(scripts/setup_hybrimoe.sh does this in the 'hybrimoe' step; HYBRIMOE_PATCHES=0 skips it).
+
+diff --git a/ktransformers/operators/experts.py b/ktransformers/operators/experts.py
+index 89c4fcc..fb33c95 100644
+--- a/ktransformers/operators/experts.py
++++ b/ktransformers/operators/experts.py
+@@ -958,7 +958,11 @@ class KExpertsCache:
+             # Use MRS
+             if not self.free_memory_slots[device][layer_idx]:
+                 # offload_expert = next(iter(self.loaded_experts_idx[device][layer_idx]))
+-                offload_expert = self.score_aware_cache.get_expert_to_unload(self.loaded_experts_idx[device][layer_idx])
++                # [fix] never evict an expert this step is using: its slot would be overwritten on
++                # the copy stream while the compute stream may still read it (a race).
++                in_use = getattr(self, "in_use_uids", set())
++                candidates = {k: v for k, v in self.loaded_experts_idx[device][layer_idx].items() if k not in in_use}
++                offload_expert = self.score_aware_cache.get_expert_to_unload(candidates or self.loaded_experts_idx[device][layer_idx])
+                 layer_idx = self.unload_expert_weights(
+                     offload_expert,
+                     device,
+@@ -1046,12 +1050,14 @@ class KExpertsCache:
+             self.fetchs[layer_idx] = []
+ 
+         sorted_idxs = load_idxs + unload_idxs
++        self.in_use_uids = {e + layer_idx * self.expert_num_per_layer for e in sorted_idxs}  # [fix]
+         for expert_idx in sorted_idxs:
+             experts[expert_idx] = self.get_expert_weights(
+                 expert_idx + layer_idx * self.expert_num_per_layer,
+                 loading_lock=loading_lock[expert_idx],
+                 prefill=prefill,
+             )
++        self.in_use_uids = set()
+         return experts, sorted_idxs
+ 
+     def prefetch_expert(self, layer_idx):
+@@ -1105,7 +1111,9 @@ class KExpertsCache:
+     def reset_buffer(self, layer_idx):
+         for i in range(len(self.buffer_slots)):
+             self.buffer_slots[i] = -1
+-        if layer_idx < len(self.load_size) - 2:
++        # [fix] the prefetch below filled the shared buffer with layer L+2, so layer L+1
++        # evicted experts it was using (wrong prefill output). Disabled; each layer loads its own.
++        if False and layer_idx < len(self.load_size) - 2:
+             layer_idx += 1
+             for i in range(self.expert_num_per_layer):
+                 self.load_expert_weights(
+@@ -1130,10 +1138,15 @@ class KExpertsCache:
+         if not generate:
+             return [], all_idxs, org_indexes
+         else:
+-            return self.HSS(load_idxs, unload_idxs, id_counts)
++            return self.HSS(load_idxs, unload_idxs, id_counts, org_indexes)
+ 
+     # HybridSchedulingStrategy
+-    def HSS(self, load_experts, unload_experts, id_counts):
++    def HSS(self, load_experts, unload_experts, id_counts, org_indexes=None):
++        # [fix] the caller indexes the top-k routing weights with the returned positions,
++        # so return each expert's position in the top-k list (org_indexes), not in load/unload.
++        def topk_pos(e):
++            i = load_experts.index(e) if e in load_experts else len(load_experts) + unload_experts.index(e)
++            return org_indexes[i] if org_indexes is not None else i
+         gpu_total_time = 0
+         cpu_total_time = 0
+         move_total_time = 0
+@@ -1167,16 +1180,12 @@ class KExpertsCache:
+                     move_total_time += move_time
+                 gpu_total_time += gpu_time
+                 gpu_queue.append(first_idx)
+-                original_gpu_queue.append(
+-                    load_experts.index(first_idx) if first_idx in load_experts else unload_experts.index(first_idx)
+-                )
++                original_gpu_queue.append(topk_pos(first_idx))
+                 sorted_experts.pop(0)
+             else:
+                 cpu_total_time += cpu_time
+                 cpu_queue.append(last_idx)
+-                original_cpu_queue.append(
+-                    load_experts.index(last_idx) if last_idx in load_experts else unload_experts.index(last_idx)
+-                )
++                original_cpu_queue.append(topk_pos(last_idx))
+                 sorted_experts.pop(-1)
+ 
+         return cpu_queue, gpu_queue, original_cpu_queue + original_gpu_queue
+diff --git a/ktransformers/operators/triton_attention.py b/ktransformers/operators/triton_attention.py
+index aafdea0..ab1f375 100644
+--- a/ktransformers/operators/triton_attention.py
++++ b/ktransformers/operators/triton_attention.py
+@@ -248,7 +248,7 @@ def _decode_grouped_att_m_fwd(
+         PAGE_SIZE=page_size,
+         logit_cap=logit_cap,
+         num_warps=4,
+-        num_stages=2,
++        num_stages=1,  # [fix] Triton 3.0 mis-pipelines this loop (runs differed)
+         Lk=Lk,
+         Lv=Lv,
+         **extra_kargs,

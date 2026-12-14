@@ -1,0 +1,15 @@
+# 2026-12-01_r9_r3x_overflow (R3): tools that find no spare core share the tools' cores, not the experts'.
+# At 4 sessions on build_c_heavy, 17 of 48 tool calls start when the running tools hold every spare core
+# (the first make -j10 takes all 8). They run unpinned, on every CPU, and take 8-13% longer than under
+# static_cpu2 (11/28 night, #123), while tools with cores of their own are within 2%.
+# overflow_tools=share_tools pins such a tool to the cores the running tools hold (src/scheduler/policies.py).
+#   share_4       TACO, every part, cpu_infer 8: against tool_aware_4 of the same night (#132, #129's ta_ref_4)
+#   share_cpu2_4  the same at cpu_infer 2: against ta_cpu2_4 (#123, #128)
+# Read: tool_s_mean and the per-tool times of the decision tool_cores_shared, then wall and turn latency.
+# Settings as run 3 (build_c_heavy, 4 sessions 30 s apart, budget 6300 MiB, --cache_size 16), 3 repeats.
+# Sorts after 2026-12-01_r9_r3_sleep, last of the night. Expected about 2 h 30 min, at most 3 h 10 min.
+commit bdeca78c108fb336f6a4cdb38f719df11c586874
+env MACHINE_CONFIG=r5
+
+share_4      | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --set overflow_tools=share_tools --tag "tool_aware share s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+share_cpu2_4 | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --set overflow_tools=share_tools --tag "tool_aware_cpu2 share s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

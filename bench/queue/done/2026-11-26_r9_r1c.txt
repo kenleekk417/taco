@@ -1,0 +1,33 @@
+# 2026-11-26_r9_r1c (R1): night of 11/25, after #59 (2026-11-26_r2) and #73 (2026-11-26_r4); "r9" only
+# orders it after them (pending queues run in name order). Two questions before run 2 spends a night:
+#   1. With every tool stating its cores (make -j4 test, #79's 1-core make test fixed in the trace),
+#      does tool_aware still slow the tools, and what is left of the turn gain? (build_c, light tools)
+#   2. Tools on all cores, as make -j$(nproc) does (build_c_heavy, -j10): Fig. 1 says 8-10 tool threads
+#      slow decode by 28-40% (4 threads: 4-10%), so this is the case the core split is for.
+# 2 repeats each (run 2 has 3); one run of 2 sessions took 11-13 min in r1b. cpu_only_2_heavy separates
+# the CPU side from the GPU side on the heavy trace. 4 sessions once each, heavy only. Then the heavy
+# trace's real tool times (no GPU). Same settings as run 2 (#58): budget 6300 MiB, cache 25 / 16.
+# Commit: the trace commit of PR #83 (build_c_heavy's tests at MB=100, 3 GB each, R4's review); merge #83
+# with a merge commit (not squash) so this sha is on main. At most 5 h 40 min (sum of the job limits):
+# the heavy runs get 5 more minutes each, since slower decode under static is what they measure.
+commit 9cb05fce50177656ffaef54db9b4a8b4ce6b814f
+env MACHINE_CONFIG=r5
+
+# 0. Preflight (minutes): load, one thread change, one turn, one KV offload and prefetch.
+preflight          | 20m | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --preflight
+
+# 1. build_c (4-core tools), 2 sessions.
+static_2           | 40m | for r in 1 2; do python -m src.driver.driver bench/traces/build_c.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy static --tag "static s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+tool_aware_2       | 40m | for r in 1 2; do python -m src.driver.driver bench/traces/build_c.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 2. build_c_heavy (10-core tools), 2 sessions; CPU side alone to split the gain.
+static_2_heavy     | 45m | for r in 1 2; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy static --tag "static heavy s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+tool_aware_2_heavy | 45m | for r in 1 2; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware heavy s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+cpu_only_2_heavy   | 45m | for r in 1 2; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy tool_aware --set tool_aware_cpu=true --tag "cpu_only heavy s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 3. build_c_heavy, 4 sessions, once each.
+static_4_heavy     | 40m | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy static --tag "static heavy s4" --log $JOB_DIR/events.jsonl
+tool_aware_4_heavy | 40m | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware heavy s4" --log $JOB_DIR/events.jsonl
+
+# 4. build_c_heavy's tool times on this machine (no model, about 16 min like run 1's measure_tools).
+measure_heavy      | 25m | python bench/measure_tools.py bench/traces/build_c_heavy.json --runs 3 --out $JOB_DIR/tool_times.csv --trace-out $JOB_DIR/build_c_heavy.json

@@ -1,0 +1,37 @@
+# R5's lab server: the measurement machine (issue #50; facts from #46).
+# Read by scripts/machine_config.py. Fields marked TODO wait for R5's raw output in #50 section 2.
+
+machine: r5                     # goes into every CSV row and results/<queue>/machine.txt
+cpu: 2x Xeon Silver 4210 (Cascade Lake, AVX-512, VNNI), 20 cores / 40 threads, 2 NUMA nodes
+# node 0: 0-9,20-29, 64 GB; node 1: 10-19,30-39, 32 GB (numactl --hardware in #50)
+gpus: 2x RTX 3090 + 2x A30, all on NUMA node 0 (nvidia-smi topo -m in #50, 11/24)
+
+# Where everything runs (bench/pin.sh): one NUMA node, the one the GPUs attach to.
+numa_node: 0
+cores: 0-9,20-29                # every CPU of node 0: 10 physical cores and their hyperthreads
+physical_cores: 10
+cpu_quota: null                 # no per-user CPU limit (whole machine for us)
+
+# GPU: one RTX 3090, the same model the golden outputs were made on (tests/golden).
+# nvidia-smi (#50): 0 A30, 1 RTX 3090 (x8), 2 A30, 3 RTX 3090 (x16). GPU 3: the x16 link.
+cuda_visible_devices: "3"
+# CUDA numbers GPUs fastest first by default, nvidia-smi by PCI bus; with RTX 3090s and A30s in one
+# machine the same index can be another card. PCI_BUS_ID makes CUDA use nvidia-smi's numbering.
+cuda_device_order: PCI_BUS_ID
+torch_cuda_arch_list: "8.6"     # RTX 3090; add 8.0 only if the A30s are used
+work: null                      # R5's own: export WORK in the shell (local NVMe); run_queue.sh sources $WORK/hybrimoe_env.sh
+
+# Settings for every experiment config that has the key (configs/*.yaml).
+all_experiments:
+  # HybriMoE's default is 10 CPU expert threads (auto = min(10, physical cores)). On devbox that left
+  # 2 of node 0's 12 physical cores for the tools; 10 here would take the whole node. 8 keeps the
+  # same 2 free cores. Proposal: confirm at the 11/28 meeting, then keep it for every figure.
+  cpu_infer: 8
+
+# Per experiment, merged on top of configs/<name>.yaml (dicts merged, lists replaced).
+experiments:
+  sweep_cores:
+    sweep: {values: [2, 4, 6, 8, all]}     # all = 10; 6 added because node 0 has only 10 cores
+  tool_slowdown:
+    levels: [0, 2, 4, 6, 8, all]           # all = 10
+  sweep_gpu_mem: {}

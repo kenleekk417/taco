@@ -1,0 +1,38 @@
+# 2026-11-28_r1 (R1): run 3, the ablation (Fig. 6, paper 5.4) and three more repeats of run 2's 4-session cells
+# (Fig. 4, R4 in #85). Night of 11/27, first of three queues: then R4's 2026-11-28_r4_buildc (#99), then
+# R1's 2026-11-28_r9_r1_sweep (Fig. 5a both lines, hyperthread siblings).
+# Same commit, trace and settings as run 2 (2026-11-27_r2_main), so these rows go next to run 2's in one figure:
+# build_c_heavy, cpu_infer 8, GPU memory budget 6300 MiB, 4 sessions, --cache_size 16, sessions 30 s apart.
+# tool_aware_gpu and overlap_copies default to false (GpuSide.from_config), so GPU-side jobs set them.
+#   tool_aware_4  all parts on (repeats 4-6 of run 2's cell, and the ablation's reference on the same night)
+#   cpu_only_4    cores for tools and fewer expert threads (+ thread-aware HSS), no KV offload or cache growth
+#   gpu_only_4    KV offload, cache growth and overlapped copies; tools share every core, as under static
+#   static_4      repeats 4-6 of run 2's cell
+#   static_cpu2_4 static with --cpu_infer 2 (1 compute thread): the tuned-static baseline. Fig. 5a's static
+#                 sweep (run 1, 14_sweep_static) is fastest at cpu_infer 2 (185 ms/token against 198 at 8, and
+#                 197 / 207 against 211 / 224 under build 4 / vm 4), about as much as tool_aware gains, so
+#                 the paper needs static at its best thread count, not only at 8. Measured at 1 session there.
+# Not tonight: no_hss_4 waits for the cost table refit on this machine (#98); at 49f4c60 the HSS scaling still
+# uses devbox's table, so a no_hss row would not say much.
+# The summary row records the flags: thread_aware_hss is true for tool_aware_4 and cpu_only_4, false for the
+# others; tool_aware_gpu is true for tool_aware_4 and gpu_only_4.
+# Order: the ablation's three tool_aware variants first, then static, then the tuned static, so a cut-off
+# night still leaves Fig. 6.
+# Expected about 6 h 30 min (run 2: static_4 77.5 min, tool_aware_4 74.5 min for three repeats); at most
+# 8 h 15 min (sum of the limits, with the preflight).
+commit 49f4c608f4c5b8acd246a771495b6ac57238059a
+env MACHINE_CONFIG=r5
+
+# 0. Preflight: load, one thread change, one turn, one KV offload and prefetch.
+preflight     | 20m | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --preflight
+
+# 1. Ablation at 4 sessions, 3 repeats each.
+tool_aware_4  | 95m | for r in 4 5 6; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+cpu_only_4    | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=false --tag "cpu_only s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+gpu_only_4    | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=false --set tool_aware_gpu=true --set overlap_copies=true --tag "gpu_only s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 2. static, repeats 4-6 of run 2's cell (run 2's turn mean and session time overlapped at 4 sessions).
+static_4      | 95m | for r in 4 5 6; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy static --tag "static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 3. Tuned static: same as static_4 with 2 expert threads (cpu_infer 2), 3 repeats.
+static_cpu2_4 | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy static --tag "static_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

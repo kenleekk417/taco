@@ -1,0 +1,72 @@
+# 2026-12-13 (R3): rerun of the two jobs that failed in 2026-12-11_r9_r3_allcpu_lend, plus the cpuset
+# sizes reviewer pm6Z asked for in the discussion (Q1: "adjust the number of cores allocated to the tools").
+# - taco_cpuexp_c4_lend_4 failed at its first lend: the events tools_lent / tools_reclaimed / tools_move_ms
+#   were not in src/interfaces.EVENTS (fixed in this PR, with a test through a real EventLog).
+# - node_tool_probe stopped at the first : the toy repo's tests fail on purpose (the bug the
+#   agent's trace fixes); the probe now records the exit code and goes on.
+# Arms, 4 sessions of build_c_heavy, the X2 setting, 3 runs each; every arm against static_cpu2_4 of this
+# queue, compared by run ranges:
+#   static_cpu2_4                tuned static, no pin                    reference
+#   taco_share_pin_cpu2_4        TACO, HSS, pinned + re-pinned           12/10: decode -12.7%, tools +47%
+#   taco_share_pin_gpuexp_4      the same + cpu_experts_during_tool=none: every decode expert on the GPU
+#                                while any tool runs (#85), the cache grown with the lent KV memory. Every
+#                                tool, no prediction: does moving experts off the CPU under tools help?
+#   cpuset{4,6,8}_pin_cpu2_4     tools fixed on 4 / 6 / 8 physical cores, engine on the rest, pinned
+#                                (6 = X9's and 12/10's cpuset): the turn/tool trade-off as a curve
+#   taco_cpuexp_c4_4             every expert on the CPU, cpu_infer 4, pinned (12/10: wall -15.1%)
+#   taco_cpuexp_c4_lend_4        the same + lend_idle_cores
+#   node_tool_probe              why tools ran 3.3x longer on node 1 (no model, about 25 min)
+# Whole-step CUDA graph at 4 sessions (12/04 and 12/06 ran it 1-3 times, never with a same-queue reference):
+# with no tool during the decode a token took 48-52 ms (one session: 43 ms), with another session's tool
+# 158-264 ms. Performance arms (3 runs, no extra probes; --phase_times cannot run with a graph):
+#   taco_graph_c8_4              every expert on the CPU, TACO, pinned + re-pinned, --full_graph
+#   static_graph_pin_4           the same placement and graph without TACO (tools unrestricted on CORES)
+#   taco_graph_c8_minexp4_4      taco_graph_c8_4 with min_expert_cores=4 (default 2): while a tool runs TACO
+#                                leaves the experts 2 physical cores; with the graph the CPU experts are the
+#                                token's critical path, so does keeping 4 cost the tools more than it saves?
+# Nsight run, separate so its trace does not touch the numbers above (1 run):
+#   nsys_graph_4                 Nsight timeline of one tool's span with the graph, each kernel inside the
+#                                graph traced (--cuda-graph-trace=node; slower, so for structure and shares,
+#                                not ms/token): which kernels of a token get longer when the CPU experts run
+#                                inside the graph under a tool. CPU samples and context switches stay off
+#                                (perf_event_paranoid 4, no root). The perf jobs measure_graph_4 and
+#                                measure_eager_4 are left out for the same reason (R4 and R5 on #206).
+# E1, one session (bench/tool_slowdown.sh, no agent trace): is the slowdown under tools memory bandwidth, and
+# does running the experts on the GPU avoid it? Decoding thread on CPU 9 with sibling 29 free, tools on their
+# own cores 5-8,25-28 (kept off by every other thread) or on node 1; tools none, build (compile) and vm
+# (stress-ng --vm, memory bandwidth) at 2 and 8 workers; 3 runs per condition. One job per expert placement:
+#   e1_cpu_eager    every decode expert on the CPU (cpu_infer 4), --phase_times
+#   e1_cpu_graph    the same with KTransformers' whole-step CUDA graph (--use_cuda_graph)
+#   e1_hss          HybriMoE's split, 16 cached experts per layer, --phase_times
+#   e1_gpu_resident every decode expert on the GPU with all 64 cached (no loads; above the 6.3 GB budget on
+#                   purpose: the upper bound of "move the experts to the GPU while a bandwidth tool runs")
+# Expected about 11 h 20 min (7 driver jobs of 62-72 min, 2 graph arms of about 60 min, the Nsight job of
+# about 25 min, the probe), plus about 1 h for taco_graph_c8_minexp4_4 and 1 h 20 min for E1: about
+# 13 h 40 min, plus about 1 h 10 min for taco_share_pin_gpuexp_4: about 14 h 50 min in all; at most 26 h.
+commit main
+
+env MACHINE_CONFIG=r5
+static_cpu2_4             | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy static --tag "static_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-8,20-28
+taco_share_pin_cpu2_4     | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=true --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "taco share pin9 repin cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+taco_share_pin_gpuexp_4   | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=true --set cpu_experts_during_tool=none --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "taco share pin9 repin cpu2 gpu experts during tools s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-4,20-24
+cpuset4_pin_cpu2_4        | 2h  | python bench/make_traces.py cores bench/traces/build_c_heavy.json 5-8,25-28 -o $JOB_DIR/build_c_heavy_cpuset.json && for r in 1 2 3; do python -m src.driver.driver $JOB_DIR/build_c_heavy_cpuset.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy static --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "static cpuset tools 5-8,25-28 pin9 repin cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-2,20-22
+cpuset6_pin_cpu2_4        | 2h  | python bench/make_traces.py cores bench/traces/build_c_heavy.json 3-8,23-28 -o $JOB_DIR/build_c_heavy_cpuset.json && for r in 1 2 3; do python -m src.driver.driver $JOB_DIR/build_c_heavy_cpuset.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy static --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "static cpuset tools 3-8,23-28 pin9 repin cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0,20
+cpuset8_pin_cpu2_4        | 2h  | python bench/make_traces.py cores bench/traces/build_c_heavy.json 1-8,21-28 -o $JOB_DIR/build_c_heavy_cpuset.json && for r in 1 2 3; do python -m src.driver.driver $JOB_DIR/build_c_heavy_cpuset.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy static --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "static cpuset tools 1-8,21-28 pin9 repin cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-8,20-28
+taco_cpuexp_c4_4          | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 4 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "taco cpuexp pin repin cpu4 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+taco_cpuexp_c4_lend_4     | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 4 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --set lend_idle_cores=true --tag "taco cpuexp pin repin cpu4 lend s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+taco_graph_c8_4           | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --cpu_infer 8 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --full_graph --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "taco graph cpuexp pin repin cpu8 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+taco_graph_c8_minexp4_4   | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --cpu_infer 8 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --full_graph --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --set min_expert_cores=4 --tag "taco graph cpuexp pin repin cpu8 minexp4 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+static_graph_pin_4        | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --cpu_infer 8 --policy static --experts cpu --full_graph --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "static graph cpuexp pin repin cpu8 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+nsys_graph_4              | 1h  | NSYS_EXTRA="--cuda-graph-trace=node" bash bench/nsys_decode.sh timeline $JOB_DIR bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --full_graph --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "nsys taco graph s4" --log $JOB_DIR/events_timeline.jsonl
+env CORES=0-9,20-29
+node_tool_probe           | 45m | python bench/node_tool_probe.py --smoke --out $JOB_DIR/smoke.csv && python bench/node_tool_probe.py --reps 3 --out $JOB_DIR/node_tool_probe.csv
+env CORES=0-9,20-29
+e1_cpu_eager              | 45m | TOOL_CORES="5-8,25-28 node1" bash bench/tool_slowdown.sh --levels 2,8 --tools build,vm --runs 3 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --experts cpu --cpu_infer 4 --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+e1_cpu_graph              | 45m | TOOL_CORES="5-8,25-28 node1" bash bench/tool_slowdown.sh --levels 2,8 --tools build,vm --runs 3 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --experts cpu --cpu_infer 4 --use_cuda_graph && cp results/*_tool_slowdown*.csv $JOB_DIR/
+e1_hss                    | 45m | TOOL_CORES="5-8,25-28 node1" bash bench/tool_slowdown.sh --levels 2,8 --tools build,vm --runs 3 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --cpu_infer 4 --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+e1_gpu_resident           | 45m | TOOL_CORES="5-8,25-28 node1" bash bench/tool_slowdown.sh --levels 2,8 --tools build,vm --runs 3 --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --experts gpu --cache_size 64 --cpu_infer 4 --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/

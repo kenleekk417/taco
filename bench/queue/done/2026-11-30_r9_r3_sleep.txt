@@ -1,0 +1,39 @@
+# 2026-12-01_r9_r3_sleep (R3): the no-contention reference for Fig. 4 (#105, R3's point 2).
+# Night of 11/30, after R4's 2026-12-01_r4_* (#121) and R1's 2026-12-01_r9_r1_est_hss (#129): by its name it
+# sorts last, so a cut-off night loses it first.
+#
+# Question: how much of the tools' cost does TACO remove? Share = (static - tool_aware) / (static - sleep),
+# where "sleep" is the same trace with every tool replaced by a sleep of the same length
+# (make_traces.py swap-tools wait, as run 4's class_wait on build_c): the sessions pause exactly as long,
+# but nothing competes with decoding for cores or memory bandwidth. Run 4 has it on build_c at 2 sessions
+# only; the main panel (build_c_heavy, 4 sessions) has none.
+#   sleep_4       static, cpu_infer 8: against run 2/3's static_4 and tool_aware_4
+#   sleep_cpu2_4  static, cpu_infer 2: against static_cpu2_4 and TACO at cpu_infer 2 (#123, #128)
+# Settings as run 3's static_4 and static_cpu2_4 (bench/queue/done/2026-11-28_r1.txt): build_c_heavy,
+# GPU memory budget 6300 MiB, 4 sessions 30 s apart, --cache_size 16, 3 repeats.
+# The sleep lengths are the trace's est_seconds, so tool time is fixed; under contention real tools run
+# longer, and that part of the cost is in the share too.
+#
+# Code: #108's head (8fcacd7), so these rows also have lock wait, KV wait, prefill, TTFT and TPOT: the TPOT
+# with nothing competing for the CPU. The static policy is the same as at run 3's 49f4c60 (8fcacd7 has it as
+# an ancestor; the commits between touch tool_aware and the driver's timing only). 8fcacd7 ran on this
+# server in 2026-11-29_r0_r3_timing.
+# Jobs 3 and 4: static_4 and tool_aware_4 at the same commit and on the same night, so the four
+# rows share #108's timing: TPOT of turns that decode while another session runs a tool (R4's split in
+# 5.2), TTFT after a tool, KV wait. cpu_infer 8 only: TACO at cpu_infer 2 needs #113, which 8fcacd7 lacks.
+# Expected about 5 h (run 3: static_4 77.5 min, tool_aware_4 74.5 min for three repeats; sleeps are no
+# longer than the tools); at most 6 h 20 min.
+commit 8fcacd7
+env MACHINE_CONFIG=r5
+
+# 1. Default pool (cpu_infer 8): the reference for run 2/3's Fig. 4 cells.
+sleep_4      | 95m | python bench/make_traces.py swap-tools bench/traces/build_c_heavy.json wait -o $JOB_DIR/build_c_heavy_wait.json && for r in 1 2 3; do python -m src.driver.driver $JOB_DIR/build_c_heavy_wait.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy static --tag "sleep static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 2. Tuned pool (cpu_infer 2): the reference for static_cpu2_4 and TACO at cpu_infer 2.
+sleep_cpu2_4 | 95m | python bench/make_traces.py swap-tools bench/traces/build_c_heavy.json wait -o $JOB_DIR/build_c_heavy_wait.json && for r in 1 2 3; do python -m src.driver.driver $JOB_DIR/build_c_heavy_wait.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy static --tag "sleep static_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 3. Real tools, static, cpu_infer 8, with #108's timing (repeats 7-9 of run 2/3's cell).
+static_4     | 95m | for r in 7 8 9; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy static --tag "static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 4. Real tools, TACO with every part, cpu_infer 8, with #108's timing (repeats 7-9).
+tool_aware_4 | 95m | for r in 7 8 9; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

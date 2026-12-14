@@ -1,0 +1,49 @@
+{
+  "source": "results/2026-11-25_r1/15_cost_model/2026-11-25_r1_thread_scaling_r5.csv",
+  "host": "r5",
+  "model": "T_ms = coef * experts * tokens + intercept",
+  "by_compute_threads": {
+    "1": {
+      "coef_ms_per_expert_token": 0.4766,
+      "intercept_ms": 2.0331,
+      "r2": 0.984,
+      "points": 12
+    },
+    "2": {
+      "coef_ms_per_expert_token": 0.251,
+      "intercept_ms": 1.1871,
+      "r2": 0.984,
+      "points": 12
+    },
+    "4": {
+      "coef_ms_per_expert_token": 0.139,
+      "intercept_ms": 0.841,
+      "r2": 0.973,
+      "points": 12
+    },
+    "6": {
+      "coef_ms_per_expert_token": 0.0962,
+      "intercept_ms": 0.7397,
+      "r2": 0.952,
+      "points": 12
+    },
+    "8": {
+      "coef_ms_per_expert_token": 0.0866,
+      "intercept_ms": 0.6547,
+      "r2": 0.958,
+      "points": 12
+    },
+    "10": {
+      "coef_ms_per_expert_token": 0.0865,
+      "intercept_ms": 0.6902,
+      "r2": 0.952,
+      "points": 12
+    },
+    "19": {
+      "coef_ms_per_expert_token": 0.0849,
+      "intercept_ms": 0.7024,
+      "r2": 0.953,
+      "points": 12
+    }
+  }
+}

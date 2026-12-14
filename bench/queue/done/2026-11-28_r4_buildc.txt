@@ -1,0 +1,17 @@
+# 2026-11-28_r4_buildc (R4): the build_c panel of Fig. 4 (#85). Night of 11/27, after run 3.
+# static, reactive and tool_aware on build_c (its tools use 4 cores), 2 sessions, 3 repeats each:
+# the check that tool_aware does no harm when the tools are light. r1c's build_c rows cannot carry
+# the panel: 2 repeats, no reactive, and code from before #86 and #87.
+# Same commit and settings as run 2 (2026-11-27_r2_main), so the rows compare with run 2's
+# 2-session jobs: cpu_infer 8, GPU memory budget 6300 MiB, --cache_size 25, sessions 30 s apart,
+# reactive with the GPU side's mechanisms on (tool_aware_gpu, overlap_copies). The three lines are
+# run 2's 2-session lines with the trace and the tag changed, nothing else.
+# build_c.json and its repo are the same files as in r1c.
+# At most 3 h (sum of the limits); about 2 h 10 min expected (r1c: 1727 s and 1706 s for two repeats).
+# No preflight of its own: it runs after run 3's queue in the same night.
+commit 49f4c608f4c5b8acd246a771495b6ac57238059a
+env MACHINE_CONFIG=r5
+
+buildc_static_2     | 60m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy static --tag "static build_c s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+buildc_reactive_2   | 60m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy reactive --set tool_aware_gpu=true --set overlap_copies=true --tag "reactive build_c s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+buildc_tool_aware_2 | 60m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware build_c s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

@@ -1,0 +1,30 @@
+# 2026-12-09_r9_r1_X9 (R1, #194): the two baselines reviewer pm6Z asked for, for the rebuttal (due 12/10 23:59).
+# Night of 12/08 (moved up from 12/09: nothing else is on main for tonight). Four sessions, 30 s apart, budget 6300 MiB, --cache_size 16, cpu_infer 2 (the tuned count),
+# --smt_probe --phase_times, 3 repeats. Every comparison is against static_cpu2_4 of this night.
+#   job                  trace          policy    tools                     engine CPUs         decoding
+#   static_cpu2_4        build_c_heavy  HybriMoE  anywhere on node 0        0-9,20-29           not pinned   control
+#   taco_share_cpu2_4    build_c_heavy  TACO      TACO's core groups        0-9,20-29           not pinned   as in taco_full
+#   cpuset_cpu2_4        build_c_heavy  HybriMoE  fixed: 3-8,23-28 (6 cores) 0-2,20-22 (3 cores) CPU 9, sibling 29 free
+#   bc_static_cpu2_4     build_c        HybriMoE  anywhere on node 0        0-9,20-29           not pinned   control for build_c
+#   bc_taco_share_cpu2_4 build_c        TACO      TACO's core groups        0-9,20-29           not pinned
+#   pin_cpu2_4           build_c_heavy  HybriMoE  anywhere on CORES         0-8,20-28           CPU 9, sibling 29 free
+# cpuset_cpu2_4 is pm6Z's static cpuset: the tools always on fixed cores (bench/make_traces.py cores), the
+# decoding thread and its SMT sibling reserved, the experts on the cores left. pin_cpu2_4 (last, optional) is the
+# same pinning without the tool cpuset, so cpuset - pin = what fixing the tools' cores adds.
+# bc_* is pm6Z's 4-session build_c (tools at -j4) against the tuned count.
+# Lines of static_cpu2_4 and taco_share_cpu2_4 are those of 2026-12-04_r9_r3_taco_full, unchanged. If X2 (#192)
+# runs the same night, its static_cpu2_4 and taco_share_cpu2_4 repeat these two; R4 may drop them there.
+# Expected about 6 h 30 min (heavy jobs about 70 min, build_c jobs about 60 min); the first five answer the reviews.
+# commit main: needs make_traces.py cores (this PR).
+commit main
+
+env MACHINE_CONFIG=r5
+static_cpu2_4        | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy static --tag "static_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+taco_share_cpu2_4    | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=true --tag "taco share cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-2,20-22
+cpuset_cpu2_4        | 2h  | python bench/make_traces.py cores bench/traces/build_c_heavy.json 3-8,23-28 -o $JOB_DIR/build_c_heavy_cpuset.json && for r in 1 2 3; do python -m src.driver.driver $JOB_DIR/build_c_heavy_cpuset.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy static --pin_decode 9 --reserve_sibling --pin_outside --tag "static cpuset tools 3-8,23-28 pin9 cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-9,20-29
+bc_static_cpu2_4     | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy static --tag "build_c static_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+bc_taco_share_cpu2_4 | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=true --tag "build_c taco share cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-8,20-28
+pin_cpu2_4           | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy static --pin_decode 9 --reserve_sibling --pin_outside --tag "static pin9 cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

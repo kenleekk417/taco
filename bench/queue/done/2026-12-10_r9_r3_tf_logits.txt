@@ -1,0 +1,19 @@
+# 2026-12-10 (the night of 12/09): is the whole-step CUDA graph only rounding, or a bug? (R3, after #187)
+# The token check (results/2026-12-05_r9_r3_token_check) compared greedy outputs, which cannot tell: once one
+# token differs, the rest of the text differs, and turn 2 starts from a different turn 1 (interleaved p04/t2:
+# 1.0%, first difference at token 1). The same check gave HSS vs all-CPU 4.7% and golden vs HSS 3.1%.
+# tf-logits (src/gpu/tf_logits.py) feeds every run the eager run's own tokens and compares the logits per
+# position, in one process: eager all-CPU (reference), eager again (noise floor), --full_graph (the check),
+# HSS (what changing only the placement already does). Turn 2 of every prompt runs after turn 1 of all, so a
+# session's graph is replayed after the other sessions' graphs ran, as in the driver.
+# Read: graph top-1 agreement near 100%, KL of the same order as hss, flips only at near-ties
+# (flip_margin_max << margin_median) = rounding; low agreement or large KL from one position on = a bug.
+# The job exits 1 if the graph's worst top-1 agreement is under 90% or the graph never replayed.
+# Same model settings as the token check (cpu_infer 10, cache 16). smoke: 2 prompts, 16 tokens.
+# Expected about 50 min (two model loads of 3 min, 80 teacher-forced generations of up to 128 tokens); at most 2 h.
+commit main
+
+env MACHINE_CONFIG=r5
+pytest     | 10m | python -m pytest -q tests/test_tf_logits.py tests/test_engine.py
+smoke      | 20m | head -2 tests/golden/prompts.jsonl | python -m src.driver.engine tf-logits --experts cpu --full_graph --max_seq_len 2048 --max_new_tokens 16 > $JOB_DIR/tf_logits.jsonl
+tf_logits  | 90m | python -m src.driver.engine tf-logits --experts cpu --full_graph --max_seq_len 2048 < tests/golden/prompts.jsonl > $JOB_DIR/tf_logits.jsonl

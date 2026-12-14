@@ -1,0 +1,33 @@
+# 2026-11-27_r2_main (R1): run 2, the main comparison (Fig. 4, paper 5.2). Night of 11/26.
+# static (unmodified HybriMoE), reactive (memory-pressure baseline) and tool_aware (both sides) at 1, 2
+# and 4 sessions, 3 repeats each, on build_c_heavy: every tool on all 10 cores (make -j10), as
+# make -j$(nproc) does. Not build_c: in r1c (#94) build_c's 4-core tools did not slow the other
+# session's turns at all under static, so Fig. 4 on it would compare policies with nothing to win.
+# Settings of #58: cpu_infer 8, GPU memory budget 6300 MiB, --cache_size 29 / 25 / 16 at 1 / 2 / 4
+# sessions, sessions 30 s apart. reactive gets the GPU side's mechanisms (tool_aware_gpu,
+# overlap_copies) but its policy never reads tool events; without them its moves are no-ops.
+# Order: 2 sessions first, then 4, then 1, so a cut-off night still leaves the most important rows.
+# Expected about 7 h 45 min (r1c: 2 sessions 14 min per run, 4 sessions 25 min, with the model load);
+# at most 10 h 35 min (sum of the limits, with the preflight). Then R2's 2026-11-27_r9_r2_allgpu (#91).
+# Commit: the trace commit of this PR (build_c_heavy with measured est_seconds); merge with a merge
+# commit (not squash) so this sha is on main. Main at that commit has #86 and #87.
+commit 49f4c608f4c5b8acd246a771495b6ac57238059a
+env MACHINE_CONFIG=r5
+
+# 0. Preflight: load, one thread change, one turn, one KV offload and prefetch.
+preflight      | 20m | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --preflight
+
+# 1. Two sessions.
+static_2       | 60m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy static --tag "static s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+reactive_2     | 60m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy reactive --set tool_aware_gpu=true --set overlap_copies=true --tag "reactive s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+tool_aware_2   | 60m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 2. Four sessions.
+static_4       | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy static --tag "static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+reactive_4     | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy reactive --set tool_aware_gpu=true --set overlap_copies=true --tag "reactive s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+tool_aware_4   | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 3. One session (the GPU side does nothing alone: R3's one-session rule; the CPU side does).
+static_1       | 50m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --cache_size 29 --policy static --tag "static s1 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+reactive_1     | 50m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --cache_size 29 --policy reactive --set tool_aware_gpu=true --set overlap_copies=true --tag "reactive s1 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+tool_aware_1   | 50m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --cache_size 29 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware s1 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

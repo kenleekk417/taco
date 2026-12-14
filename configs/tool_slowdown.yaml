@@ -1,0 +1,31 @@
+# Decision-gate measurement (issue #3, docs/workflow.md section 10):
+# HybriMoE decode speed with an agent-like tool running at the same time vs. without it.
+# Read by bench/tool_slowdown.py (started through bench/tool_slowdown.sh).
+
+prompt: "Explain in detail how a CPU cache hierarchy works: L1, L2, L3, cache lines, associativity, replacement and write policies, with a worked example for each."
+decode_tokens: 128          # max new tokens per measured run (greedy; a run may stop earlier at EOS)
+runs: 5                     # repetitions of every condition, interleaved: run 1 of all conditions, then run 2, ...
+warmup_runs: 1              # whole rounds discarded before measuring
+tool_warmup_s: 3            # tool runs this long before decoding starts
+cooldown_s: 2               # pause after stopping a tool
+
+# HybriMoE settings (same meaning as in scripts/generate_tokens.py)
+cache_size: 16
+prefetch_size: 0
+cpu_infer: auto             # auto = min(10, physical cores); 10 is HybriMoE's default
+
+# Tool threads: stress-ng workers or make jobs. 'all' = physical cores in the CPU set (devbox node 0: 12).
+# Duplicates are dropped; sizes above 2 x physical cores are skipped.
+levels: [0, 2, 4, 8, all]
+
+# {n} = level, {build_dir} = configured llama.cpp tree (TOOL_BUILD_DIR, from scripts/setup_hybrimoe.sh).
+# Each tool runs in its own process group and is killed after the measurement.
+tools:
+  cpu: "stress-ng --cpu {n} --timeout 3600s"
+  vm: "stress-ng --vm {n} --vm-bytes 1G --timeout 3600s"
+  build: "while :; do make -s -C {build_dir} clean >/dev/null 2>&1; make -s -C {build_dir} -j {n} >/dev/null 2>&1; done"
+
+# Used when stress-ng is not installed (bench/stressors.py does the same kind of work in Python).
+fallback_tools:
+  cpu: "{python} bench/stressors.py cpu {n}"
+  vm: "{python} bench/stressors.py vm {n} --bytes 1G"

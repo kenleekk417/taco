@@ -1,0 +1,15 @@
+# 2026-12-01_r4_onesession (R4): Fig. 4's 1-session static rows. Night of 11/30.
+#   static_cpu2_1  static at cpu_infer 2 (one compute thread): the tuned static at 1 session, next to
+#                  Fig. 1's build rerun as R1 agreed in #105. Run 3 has it at 4 sessions, run 4 at 2.
+#   static_1       repeats 4-6 of run 2's static_1: the same night's reference for tool_aware_1 (Fig. 4's
+#                  1-session row rerun with R3's one-session rule, #112), which joins this night in its
+#                  own file once #112 is merged; also a second night for static at 1 session.
+# Same commit and settings as run 2 (2026-11-27_r2_main): build_c_heavy, cpu_infer 8, GPU memory
+# budget 6300 MiB, --cache_size 29, 3 repeats. Both lines are run 2's static_1 line; static_cpu2_1
+# changes cpu_infer to 2 and the tag, static_1 the repeat numbers, nothing else.
+# At most 1 h 40 min (sum of the limits); about 1 h expected (run 2's static_1: 30 min).
+commit 49f4c608f4c5b8acd246a771495b6ac57238059a
+env MACHINE_CONFIG=r5
+
+static_cpu2_1 | 50m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --cache_size 29 --policy static --tag "static_cpu2 s1 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+static_1      | 50m | for r in 4 5 6; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --cache_size 29 --policy static --tag "static s1 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

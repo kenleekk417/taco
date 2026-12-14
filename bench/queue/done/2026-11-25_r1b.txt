@@ -1,0 +1,17 @@
+# 2026-11-25 (R1), part b: the first real run of the scheduler, at the end of run 1 (about 1.5 h).
+# Purpose: find out on 11/26, not 11/28, whether the scheduler + GPU side + CPU side work together on the
+# real model, and whether the GPU budget assumption holds (#58 risks, #57 question 3).
+# Code: branch exp/r1-early-scheduler = main 586347d + #57 (fde9f67) + #61 + bench/gpu_mem_probe.py (#65).
+# Not merged code on purpose (as #52 was run from its PR head): run 2 will run from main once #57 is merged.
+# est_seconds in build_c.json are still the Mac's guesses; fine for a first check, not for the paper.
+commit 4c72d449b189ec946536fe7c47de4d3aa0f5d1f6
+
+env MACHINE_CONFIG=r5
+
+# 1. Preflight: load, one thread change, one turn, one KV offload and prefetch, one more turn.
+preflight       | 20m | python -m src.driver.driver bench/traces/build_c.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --preflight
+
+# 2. One repeat each of static and tool_aware at 2 sessions, with the peak GPU memory recorded
+#    (gpu_mem.json: peak vs the 6300 MiB budget, and the per-turn margin R2's formula assumed as 512 MiB).
+static_2_once   | 45m | python bench/gpu_mem_probe.py bench/traces/build_c.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy static --tag "early static s2"
+tool_aware_2_once | 45m | python bench/gpu_mem_probe.py bench/traces/build_c.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "early tool_aware s2"

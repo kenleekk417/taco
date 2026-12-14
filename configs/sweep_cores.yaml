@@ -1,0 +1,42 @@
+# Fig. 5a (issue #11): decode speed against expert threads, with and without a tool on the same CPUs.
+# Read by bench/sweep.py (started through bench/sweep_cores.sh). R4 writes it, R1 runs it.
+
+sweep:
+  param: cpu_infer          # HybriMoE's CPU expert threads; fixed at model load, so one process per value
+  values: [2, 4, 8, all]    # all = physical cores in the CPU set (devbox node 0: 12)
+
+# Feature flags (docs/workflow.md, "Feature flags"). static = unmodified HybriMoE, every flag off.
+# tool_aware here is the CPU side of R3's scheduler for one session (bench/sweep.py, ToolAwareHook):
+# the tool gets n whole physical cores, the experts the rest. Add thread_aware_hss: false for the ablation.
+variants:
+  static: {scheduler_policy: static}
+  tool_aware: {scheduler_policy: tool_aware, tool_aware_cpu: true}
+
+# Run in this order in every round. threads: tool threads ('all' = physical cores).
+# Sizes from issue #3: at 4 threads on the same CPUs, vm cost 28% and make 19%.
+conditions:
+  - {tool: none}
+  - {tool: vm, threads: 4}
+  - {tool: build, threads: 4}
+
+prompt: "Explain in detail how a CPU cache hierarchy works: L1, L2, L3, cache lines, associativity, replacement and write policies, with a worked example for each."
+decode_tokens: 128          # max new tokens per measured run (greedy; a run may stop earlier at EOS)
+runs: 5                     # measured rounds per point; conditions interleaved within a round
+warmup_runs: 1              # rounds discarded before measuring
+tool_warmup_s: 3            # tool runs this long before decoding starts
+cooldown_s: 2               # pause after stopping a tool
+
+# HybriMoE settings that are not swept (same meaning as in scripts/generate_tokens.py)
+cache_size: 16
+prefetch_size: 0
+cpu_infer: auto             # swept here; auto = min(10, physical cores)
+
+# Same tools as configs/tool_slowdown.yaml. {n} = threads, {build_dir} = configured llama.cpp tree
+# (TOOL_BUILD_DIR, from scripts/setup_hybrimoe.sh). Each tool runs in its own process group.
+tools:
+  cpu: "stress-ng --cpu {n} --timeout 3600s"
+  vm: "stress-ng --vm {n} --vm-bytes 1G --timeout 3600s"
+  build: "while :; do make -s -C {build_dir} clean >/dev/null 2>&1; make -s -C {build_dir} -j {n} >/dev/null 2>&1; done"
+fallback_tools:
+  cpu: "{python} bench/stressors.py cpu {n}"
+  vm: "{python} bench/stressors.py vm {n} --bytes 1G"

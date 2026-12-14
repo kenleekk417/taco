@@ -1,0 +1,39 @@
+# Issue #85: does moving every expert to the GPU take a memory-bound tool's slowdown away, and does
+# the cache size matter once it does? Read by bench/sweep.py (started through bench/sweep_all_gpu.sh).
+#
+# Background: HybriMoE's split (HSS) sends about one decode expert in six to the CPU whatever the
+# cache holds (16.7% at 64 slots, 19.9% at 8; results/2026-11-22_r2_hit_rate.csv), and a
+# memory-bound tool slows that CPU expert even on other cores (shared_vs_partitioned, run 1). So a
+# larger cache alone only saves loads. `all_gpu` is HybriMoE with that one expert on the GPU too.
+#
+# 16 points: 4 cache sizes x 2 variants x 2 conditions. No GPU memory budget: 64 slots do not fit
+# into the 6300 MiB of the main comparison, so this is not a run-2 setting.
+
+sweep:
+  param: cache_size         # experts per layer kept on the GPU; fixed at model load, so one process per value
+  values: [8, 16, 32, 64]   # below 6 the output is wrong (docs/decisions.md); 64 = every expert on the GPU
+
+variants:
+  static: {scheduler_policy: static}                              # unmodified HybriMoE
+  all_gpu: {scheduler_policy: static, all_experts_on_gpu: true}   # the same, no decode expert on the CPU
+
+# Run in this order in every round. vm 4 is the memory-bound load of Fig. 1.
+conditions:
+  - {tool: none}
+  - {tool: vm, threads: 4}
+
+prompt: "Explain in detail how a CPU cache hierarchy works: L1, L2, L3, cache lines, associativity, replacement and write policies, with a worked example for each."
+decode_tokens: 128
+runs: 5
+warmup_runs: 1
+tool_warmup_s: 3
+cooldown_s: 2
+
+cache_size: 16              # swept here
+prefetch_size: 0
+cpu_infer: auto             # min(10, physical cores); configs/machines/<name>.yaml sets it per machine
+
+tools:
+  vm: "stress-ng --vm {n} --vm-bytes 1G --timeout 3600s"
+fallback_tools:
+  vm: "{python} bench/stressors.py vm {n} --bytes 1G"

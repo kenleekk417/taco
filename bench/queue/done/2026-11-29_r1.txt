@@ -1,0 +1,39 @@
+# 2026-11-29_r1 (R1): run 4, night of 11/28. Tool-time estimates (A, paper 5.6), tool classes (B, 5.5, Table 3),
+# and the 2-session tuned static (Fig. 4). Runs after R1's 2026-11-29_r0_r1_cpu2 (TACO at cpu_infer 2), which sorts first.
+# Commit: main 78b3fec, which has use_estimates (#89) and bench/make_traces.py. Against run 2/3's 49f4c60 the
+# scheduler only gained use_estimates (default true) and the driver one summary column, so with the default
+# flags tool_aware is the same policy as in runs 2 and 3 (same HSS cost table, devbox's).
+# Settings as run 2: cpu_infer 8, GPU memory budget 6300 MiB, sessions 30 s apart, cache 16 / 25 slots at 4 / 2.
+#   static_cpu2_2  static with --cpu_infer 2 at 2 sessions, the pair of run 3's static_cpu2_4 (run 1's sweep:
+#                  cpu_infer 2 about 7% faster than 8 at 1 session; a reviewer will ask for static at its best)
+#   A on build_c_heavy (the trace of Fig. 4, where tool_aware gains; on build_c the gain may be too small
+#     to see an estimate's effect), 4 sessions, 3 repeats:
+#     est_oracle_4 = run 2/3's tool_aware_4 line (measured est_seconds), the same night's reference
+#     est_free_4   = no estimates at all (use_estimates=false: the CPU side acts on every tool, KV offloaded
+#                    after min_offload_s, back at tool end). First real-model run of this path.
+#     (est_half_4, estimates cut to 50%, moved to the 11/30 spare night: its slot went to the r0 queue.)
+#   B on build_c, 2 sessions, 2 repeats: the same prompts and tool lengths, only the kind of tool changes.
+#     wait = sleep (network, CI, a human: no CPU); mem = memory-bandwidth stressor, 4 workers (-j 4, like
+#     build_c's make -j4). The build class is R4's 2026-11-28_r4_buildc panel (#99): the same lines as
+#     class_build_st/ta of the draft, 3 repeats, the same policy; so it is not run again here.
+# Order: the short baseline first, then A's oracle and free, then B, so a cut-off night keeps the most-asked
+# rows. Expected about 5 h 10 min (run 2: static_2 44 min, tool_aware_4 74.5 min; r1c: build_c 2 sessions
+# 2 repeats about 28 min); at most 7 h 30 min (sum of the limits).
+commit 78b3fec7998433a28b11369fa6608140877f9805
+env MACHINE_CONFIG=r5
+
+# 0. Preflight: load, one thread change, one turn, one KV offload and prefetch.
+preflight      | 20m | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --preflight
+
+# 1. Tuned static at 2 sessions, 3 repeats.
+static_cpu2_2  | 60m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy static --tag "static_cpu2 s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 2. A: estimates exact and absent, 4 sessions, 3 repeats.
+est_oracle_4   | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "est oracle s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+est_free_4     | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --set use_estimates=false --tag "est free s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 3. B: tool classes wait and mem, static and tool_aware, 2 sessions, 2 repeats.
+class_wait_st  | 45m | python bench/make_traces.py swap-tools bench/traces/build_c.json wait -o $JOB_DIR/build_c_wait.json && for r in 1 2; do python -m src.driver.driver $JOB_DIR/build_c_wait.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy static --tag "wait static s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+class_wait_ta  | 45m | python bench/make_traces.py swap-tools bench/traces/build_c.json wait -o $JOB_DIR/build_c_wait.json && for r in 1 2; do python -m src.driver.driver $JOB_DIR/build_c_wait.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "wait tool_aware s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+class_mem_st   | 45m | python bench/make_traces.py swap-tools bench/traces/build_c.json mem -o $JOB_DIR/build_c_mem.json && for r in 1 2; do python -m src.driver.driver $JOB_DIR/build_c_mem.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy static --tag "mem static s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+class_mem_ta   | 45m | python bench/make_traces.py swap-tools bench/traces/build_c.json mem -o $JOB_DIR/build_c_mem.json && for r in 1 2; do python -m src.driver.driver $JOB_DIR/build_c_mem.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "mem tool_aware s2 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

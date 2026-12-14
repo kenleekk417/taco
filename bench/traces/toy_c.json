@@ -1,0 +1,48 @@
+{
+  "session": "toy_c",
+  "repo": "bench/toy_repos/c_proj",
+  "description": "Fix a failing unit test in a small C project: build, test, search, edit and rebuild, retest.",
+  "turns": [
+    {
+      "user": "The unit tests in this small C project are failing. Please build the whole project first with make, using several parallel jobs, and tell me whether the compilation succeeds or prints any warnings.",
+      "tool": {
+        "cmd": "make -j4",
+        "cwd": "bench/toy_repos/c_proj",
+        "est_seconds": 2.1
+      }
+    },
+    {
+      "user": "Now run the test suite with make test. Tell me which check fails, what value it expected, and what value the function actually returned, so we can narrow down where the bug is.",
+      "tool": {
+        "cmd": "make test",
+        "cwd": "bench/toy_repos/c_proj",
+        "est_seconds": 0.1
+      }
+    },
+    {
+      "user": "Search the source and test directories for every place where the function count_above is defined or called. Show me the matching lines so I can see how the threshold comparison is written.",
+      "tool": {
+        "cmd": "grep -rn 'count_above' src tests",
+        "cwd": "bench/toy_repos/c_proj",
+        "est_seconds": 0.1
+      }
+    },
+    {
+      "user": "The comparison in count_above should be strictly greater than the threshold, not greater than or equal. Please fix that one line in src/stats.c and rebuild the project with parallel jobs.",
+      "tool": {
+        "cmd": "sed -i 's/a\\[i\\] >= threshold/a[i] > threshold/' src/stats.c && make -j4",
+        "cwd": "bench/toy_repos/c_proj",
+        "est_seconds": 0.2
+      }
+    },
+    {
+      "user": "Run the full test suite again with make test to confirm that the fix works. Tell me whether every check passes now, and summarize in one sentence what the bug was and how we fixed it.",
+      "tool": {
+        "cmd": "make test",
+        "cwd": "bench/toy_repos/c_proj",
+        "est_seconds": 0.1
+      }
+    }
+  ],
+  "note": "Each user message is long on purpose: prompts under 24 tokens after the chat template make the model output token id 0 (see tests/golden README)."
+}

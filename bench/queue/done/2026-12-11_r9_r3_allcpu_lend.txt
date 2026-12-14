@@ -1,0 +1,36 @@
+# 2026-12-11 (the night of 12/10): three questions after X2 and X9, one night (R3). Results reach the
+# OpenReview discussion (12/11-12/12) and the camera-ready, not the rebuttal PDF (due 12/10).
+# Four sessions, the setting of X2/X9: build_c_heavy x4, parallel, stagger 30 s, cache 16, gpu_mem_budget
+# 6300 MiB, --smt_probe --phase_times, 3 repeats; every arm against static_cpu2_4 of this night.
+#
+# 1. pm6Z W2, a fair comparison. X9's static cpuset pinned the decoding thread, its TACO did not (the
+#    submitted version). Same night: TACO as submitted, TACO + pin + repin, cpuset + repin (X9's cpuset
+#    had no re-pin). If TACO + pin matches the cpuset's decode with shorter tools, event-driven scheduling
+#    adds something on top of protecting the decoding thread.
+# 2. Every expert on the CPU (X2's best arm: wall -15.9% against tuned static, tools +74%), made cheaper:
+#    a. cpu_infer 4 instead of 8. On 12/04 (taco_full 06-13, one session, pinned) 3 expert threads gave
+#       140 ms/token against 137 with 7. Expectation: little change in tool time, since TACO already cuts
+#       the experts to <= 3 threads while a tool runs; maybe a faster prefill (fewer spinning threads).
+#    b. a + lend_idle_cores (this PR): while no session is in a turn, running tools move onto every CPU of
+#       the expert set, back at the next turn start (decision units tools_lent / tools_reclaimed).
+#    c. prefill on the GPU: nothing to run; --prefill_split on 12/06 counted every prefill expert on the
+#       GPU already (pf_cpu 0 of 46,079), under HSS and under all-CPU.
+# 3. Why tools ran 3.3x longer on NUMA node 1 (fixes2 static_node1_4): bench/node_tool_probe.py, no model,
+#    build_c_heavy's two long tools under node0, node1 --membind, node1 --preferred, node1 cpu only, with
+#    direct reclaim, numa_miss and node 1 busy time (about 25 min).
+# Expected about 8 h 30 min (7 driver jobs of 67-78 min, the probe); at most 15 h.
+commit main
+
+env MACHINE_CONFIG=r5
+static_cpu2_4             | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy static --tag "static_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+taco_share_cpu2_4         | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=true --tag "taco share cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-8,20-28
+taco_share_pin_cpu2_4     | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=true --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "taco share pin9 repin cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-2,20-22
+cpuset_pin_cpu2_4         | 2h  | python bench/make_traces.py cores bench/traces/build_c_heavy.json 3-8,23-28 -o $JOB_DIR/build_c_heavy_cpuset.json && for r in 1 2 3; do python -m src.driver.driver $JOB_DIR/build_c_heavy_cpuset.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy static --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "static cpuset tools 3-8,23-28 pin9 repin cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-8,20-28
+taco_cpuexp_c8_4          | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 8 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "taco cpuexp pin repin cpu8 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+taco_cpuexp_c4_4          | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 4 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --tag "taco cpuexp pin repin cpu4 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+taco_cpuexp_c4_lend_4     | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 4 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --pin_decode 9 --reserve_sibling --pin_outside --repin_each_turn --set lend_idle_cores=true --tag "taco cpuexp pin repin cpu4 lend s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-9,20-29
+node_tool_probe           | 45m | python bench/node_tool_probe.py --smoke --out $JOB_DIR/smoke.csv && python bench/node_tool_probe.py --reps 3 --out $JOB_DIR/node_tool_probe.csv

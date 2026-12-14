@@ -1,0 +1,36 @@
+# 2026-11-29_r9_r2_phases (R2): where a memory-bound tool's slowdown goes (#105, R2's point 1 and
+# R3's point 3). Runs on 11/29, in the morning or in the evening (agreed with R1 and R5 on 11/28).
+# By its name it sorts after the queues of the night of 11/28 and before run 5's, so in the evening
+# it runs first and run 5 starts after it. At most 2 h 30 min (sum of the job limits); about
+# 1 h 35 min expected (#102: 8 model loads with two conditions took 79 min, its 2-point smoke 8 min).
+#
+# Question: with no expert on the CPU, `stress-ng --vm 4` still costs 18 to 24 ms per token (#91).
+# The outline says it slows the main decode thread, which was inferred. In #91 the tool shared the
+# node's CPUs with the decode process, so those rows do not separate memory bandwidth from core
+# sharing.
+# What runs: one session, no tool vs vm 4, at --cache_size 16 and 64, four variants: 16 points,
+# 5 runs of 128 tokens each.
+#   static, all_gpu              as in #91 (the tool on the decode process's CPUs)
+#   static_apart, all_gpu_apart  the tool on 4 physical cores of its own (6-9,26-29 on r5), the
+#                                whole decode process on the other 6; its no-tool rows are the
+#                                baseline on the same 6 cores
+# Every row also has the main thread's time per phase of a token (column phase_ms: gate, hss,
+# cpu_submit, load, cpu_wait, gpu, rest; src/gpu/decode_phases.py).
+# How to read it: if vm costs as much in the _apart rows, it is not core sharing; the phase that
+# grows between a no-tool row and its vm row is where the cost lands; cpu_wait above zero means a
+# MoE layer waits for the CPU experts. `cpu_experts` must be 0 in every all_gpu row.
+# A point stops with an error if a thread of the decode process may run outside its CPUs.
+#
+# No GPU memory budget: 64 slots do not fit into 6300 MiB, so these are not run-2 settings.
+# Needs GPU 3 with nothing else on it (16 GiB free).
+# Code: the first commit of this PR. Merge with a merge commit (not squash), as #91, so that this
+# sha is on main.
+commit fe5894a7b12e464115f4d703ff659e8049709098
+
+env MACHINE_CONFIG=r5
+
+# 1. Four points at 16 slots, 16 tokens each: shows a broken variant before the long job starts.
+phases_smoke | 30m | python scripts/machine_config.py config r5 configs/sweep_decode_phases.yaml -o $JOB_DIR/sweep_decode_phases.yaml && bash bench/sweep_decode_phases.sh --config $JOB_DIR/sweep_decode_phases.yaml --quick --values 16 --out $JOB_DIR/sweep_decode_phases_smoke.csv
+
+# 2. The 16 points.
+phases_sweep | 2h  | python scripts/machine_config.py config r5 configs/sweep_decode_phases.yaml -o $JOB_DIR/sweep_decode_phases.yaml && bash bench/sweep_decode_phases.sh --config $JOB_DIR/sweep_decode_phases.yaml --out $JOB_DIR/sweep_decode_phases.csv

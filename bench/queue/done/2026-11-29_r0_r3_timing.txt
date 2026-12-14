@@ -1,0 +1,16 @@
+# 2026-11-29_r0_r3_timing (R3): #108's per-turn timing on the real model. Night of 11/28. At most
+# 30 min, about 10 min expected (the same toy_c, 2 sessions, took about 6 min in 2026-11-27_r4).
+# #108 adds turn_stats events (lock wait, KV wait, prefill, every decode step) and TTFT/TPOT columns
+# to summary.csv; it was only tested with a fake model. This checks the timing points on the GPU.
+# Code: the head of #108 (branch feat/turn-timing: main ee0bb82 and two commits, the second adds
+# bench/check_turn_timing.py). Not merged code on purpose: run 5 uses the columns once #108 is merged.
+# "r0" sorts it before run 4 (2026-11-29_r1), so a long night cannot cut it. Needs GPU 3 free.
+commit 8fcacd74baa85855045f438463d2d8ade61800cd
+
+env MACHINE_CONFIG=r5
+
+# toy_c, 2 sessions at once, tool_aware with both sides and run 3's settings. Then a check of the
+# summary row: the new columns are numbers, and decode + prefill + waits add up to the turn time
+# within 10% (if not, a timing point is in the wrong place). The event log, .diag.json and
+# summary.csv stay in $JOB_DIR.
+timing_s2 | 30m | python -m src.driver.driver bench/traces/toy_c.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 5 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "timing s2" --log $JOB_DIR/events.jsonl && python bench/check_turn_timing.py $JOB_DIR/events.jsonl

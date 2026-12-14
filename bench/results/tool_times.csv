@@ -1,0 +1,5 @@
+image,machine,cmd,jobs,run,real_s,user_s,sys_s
+gzip-bug1,desktop-wsl,make,1,1,0.866,0.509,0.160
+gzip-bug1,desktop-wsl,make,4,1,0.283,0.593,0.201
+libtiff-bug1,desktop-wsl,make,1,1,6.288,4.142,1.174
+libtiff-bug1,desktop-wsl,make,4,1,2.132,4.754,1.250

@@ -1,0 +1,56 @@
+# 2026-12-04 morning (after 2026-12-04_r9_r3_graph): TACO with all its mechanisms against HybriMoE, one night (R3).
+# Four sessions, the main setting of #155 and #168: build_c_heavy x4, parallel, stagger 30 s, cache 16,
+# gpu_mem_budget 6300 MiB, --smt_probe, 3 repeats. The paper's metrics come from turn_stats: decode ms/token
+# and prefill ms/token per turn (lock wait excluded), split into turns with and without another session's
+# tool, plus wall time. --phase_times where Python runs every step (not with the whole-step graph).
+#
+# TACO's mechanisms: M1 tools on whole cores + share_tools; M2 decoding thread pinned on CPU 9, sibling 29
+# free (CORES 0-8,20-28); M3 every decode expert on the CPU (--experts cpu); M4 expert threads (cpu_infer);
+# M5 each session's whole decode step as one CUDA graph (--full_graph, src/gpu/step_graphs.py; needs M3).
+#   job                    policy      M1  M2  M3  M5  cpu_infer  GPU side
+#   static_4               HybriMoE    -   -   -   -   8          -     baseline (default)
+#   static_cpu2_4          HybriMoE    -   -   -   -   2          -     baseline (thread count tuned)
+#   taco_share_cpu2_4      TACO        x   -   -   -   2          on    best TACO so far (#155), rerun
+#   taco_all_4             TACO        x   x   x   x   8          off   every mechanism
+#   cpuexp_graph_4         HybriMoE    -   -   x   x   8          -     the engine changes without TACO
+#   taco_cpuexp_pin_4      TACO        x   x   x   -   8          off   taco_all without the graph
+#   cpuexp_4               HybriMoE    -   -   x   -   8          -     all-CPU alone
+#   taco_share_pin_cpu2_4  TACO        x   x   -   -   2          on    best TACO + pinning
+#   nice_static_4          HybriMoE, tools nice 19                      baseline
+# After the first five, one session (bench/tool_slowdown.sh, 3 runs, tools build and vm at 4 and 8 threads),
+# every decode expert on the CPU, decoding pinned on CPU 9 with sibling 29 free (so only the experts and tools vary):
+#   cpu_t{2,4,8,10}_shared   expert threads (cpu_infer 2 / 4 / 8 / 10) and tools on the same CPUs 0-8,20-28
+#   cpu_t{2,4,8,10}_apart    tools on their own cores 5-8,25-28, experts on 0-4,20-24 (--keep_free)
+#   --phase_times gives cpu_wait and the per-layer p99 for each
+# then, one session (optional): tools on the engine's CPUs vs on NUMA node 1: hss_node1, cpu_node1, cpu_full_node1
+# Expected about 15 h 40 min (driver jobs 70-95 min each, one-session jobs 20 min each). The first five (about 7 h)
+# answer whether TACO with every mechanism beats HybriMoE, its tuned thread count and TACO so far.
+commit db47c2d9fb9233759edb53e352c357aed20b8f75
+
+env MACHINE_CONFIG=r5
+static_4              | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 8 --policy static --tag "static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+static_cpu2_4         | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy static --tag "static_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+taco_share_cpu2_4     | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=true --tag "taco share cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-8,20-28
+taco_all_4            | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --cpu_infer 8 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --full_graph --pin_decode 9 --reserve_sibling --pin_outside --tag "taco all: share pin9 cpu experts full graph s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-9,20-29
+cpuexp_graph_4        | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --cpu_infer 8 --policy static --experts cpu --full_graph --tag "static cpu experts full graph s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+cpu_t2_shared         | 45m | TOOL_CORES="0-8,20-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --experts cpu --phase_times --pin_decode 9 --reserve_sibling --cpu_infer 2 && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_t2_apart          | 45m | TOOL_CORES="5-8,25-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --experts cpu --phase_times --pin_decode 9 --reserve_sibling --cpu_infer 2 --keep_free 5-8,25-28 && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_t4_shared         | 45m | TOOL_CORES="0-8,20-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --experts cpu --phase_times --pin_decode 9 --reserve_sibling --cpu_infer 4 && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_t4_apart          | 45m | TOOL_CORES="5-8,25-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --experts cpu --phase_times --pin_decode 9 --reserve_sibling --cpu_infer 4 --keep_free 5-8,25-28 && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_t8_shared         | 45m | TOOL_CORES="0-8,20-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --experts cpu --phase_times --pin_decode 9 --reserve_sibling --cpu_infer 8 && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_t8_apart          | 45m | TOOL_CORES="5-8,25-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --experts cpu --phase_times --pin_decode 9 --reserve_sibling --cpu_infer 8 --keep_free 5-8,25-28 && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_t10_shared        | 45m | TOOL_CORES="0-8,20-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --experts cpu --phase_times --pin_decode 9 --reserve_sibling --cpu_infer 10 && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_t10_apart         | 45m | TOOL_CORES="5-8,25-28" bash bench/tool_slowdown.sh --levels 4,8 --tools build,vm --runs 3 --experts cpu --phase_times --pin_decode 9 --reserve_sibling --cpu_infer 10 --keep_free 5-8,25-28 && cp results/*_tool_slowdown*.csv $JOB_DIR/
+env CORES=0-8,20-28
+taco_cpuexp_pin_4     | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 8 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=false --experts cpu --pin_decode 9 --reserve_sibling --pin_outside --tag "taco share pin9 cpu experts s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-9,20-29
+cpuexp_4              | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 8 --policy static --experts cpu --tag "static cpu experts s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-8,20-28
+taco_share_pin_cpu2_4 | 2h  | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 2 --policy tool_aware --set tool_aware_cpu=true --set overlap_copies=true --set overflow_tools=share_tools --set tool_aware_gpu=true --pin_decode 9 --reserve_sibling --pin_outside --tag "taco share pin9 cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+env CORES=0-9,20-29
+nice_static_4         | 2h  | python bench/make_traces.py nice bench/traces/build_c_heavy.json 19 -o $JOB_DIR/build_c_heavy_nice19.json && for r in 1 2 3; do python -m src.driver.driver $JOB_DIR/build_c_heavy_nice19.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --smt_probe --phase_times --cpu_infer 8 --policy static --tag "nice static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+hss_node1             | 45m | TOOL_CORES="same node1" bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_node1             | 45m | TOOL_CORES="same node1" bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --experts cpu --phase_times && cp results/*_tool_slowdown*.csv $JOB_DIR/
+cpu_full_node1        | 45m | TOOL_CORES="same node1" bash bench/tool_slowdown.sh --levels 4,all --tools build,vm --runs 3 --cpu_infer 8 --use_cuda_graph && cp results/*_tool_slowdown*.csv $JOB_DIR/

@@ -1,0 +1,24 @@
+# 2026-11-26 (R2): the GPU side on R5's server, issue #50 section 5 and the static line of Fig. 5b.
+# About 2.5 h in all; every job has its own timeout. To run after 2026-11-25_r1: its `pytest` and
+# `r2_smoke` jobs are the first runs of this code on torch 2.4.1 and the RTX 3090.
+# Needs GPU 3 (the RTX 3090 on the x16 link) with nothing else running on it: another job on the
+# GPU changes the copy speeds. bench/r2_gpu_machine.sh stops before measuring if the GPU is not an RTX 3090.
+# Code: main with #52 (r2_gpu_machine.sh), #51 (machine configs), #55, and #66 and #72: every script
+# takes the machine name for its CSV from MACHINE, which MACHINE_CONFIG=r5 sets, so no line needs --machine.
+commit 5a3ea4f132b5954f6d57b2db23fed8b142797d03
+
+env MACHINE_CONFIG=r5
+
+# 1. What this machine's GPU side can do: PCIe copy speed, KV offload/prefetch for four copy chunk
+#    sizes with the GPU idle and busy, and the GPU-side check on the real model (about 20 min each).
+#    Twice on purpose: on the laptop the 4 MiB chunk numbers differed a lot between two runs, and the
+#    default chunk size is picked from these.
+r2_gpu_machine_a | 45m | bash bench/r2_gpu_machine.sh
+r2_gpu_machine_b | 45m | bash bench/r2_gpu_machine.sh
+
+# 2. Fig. 5b, static line: decode speed of unmodified HybriMoE against --cache_size 8, 16, 32, 64,
+#    with no tool and with the two tool loads. This is the number nobody has yet: what a larger GPU
+#    expert cache buys in decode speed (the hit rate goes 29% / 45% / 68% / 100%, #38). The other
+#    variants are skipped until the scheduler is in bench/sweep.py.
+sweep_gpu_mem_smoke  | 30m | python scripts/machine_config.py config r5 configs/sweep_gpu_mem.yaml -o $JOB_DIR/sweep_gpu_mem.yaml && bash bench/sweep_gpu_mem.sh --config $JOB_DIR/sweep_gpu_mem.yaml --quick --out $JOB_DIR/sweep_gpu_mem_smoke.csv
+sweep_gpu_mem_static | 2h  | python scripts/machine_config.py config r5 configs/sweep_gpu_mem.yaml -o $JOB_DIR/sweep_gpu_mem.yaml && bash bench/sweep_gpu_mem.sh --config $JOB_DIR/sweep_gpu_mem.yaml --out $JOB_DIR/sweep_gpu_mem_static.csv

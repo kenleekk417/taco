@@ -1,0 +1,18 @@
+# 2026-11-28_r9_r1_sweep (R1): Fig. 5a with both lines (paper 5.3).
+# Night of 11/27, last of three queues (after 2026-11-28_r1 and R4's 2026-11-28_r4_buildc); the name sorts last,
+# so if the night runs long, only this one is cut.
+# Same commit as run 2 and run 3 (49f4c60): bench/sweep.py there runs the tool_aware variant of
+# configs/sweep_cores.yaml (the tool gets its threads' worth of whole physical cores, the experts the rest,
+# one session, no GPU side). Static is measured again so both lines share the night.
+# Expected about 1 h 40 min (run 1: sweep_static 66 min for 5 values x 1 variant x 6 rounds; here 2 variants
+# x 4 rounds); at most 2 h 30 min.
+# The hyperthread-siblings placement of shared_vs_partitioned.sh is left out: run 1's svp found partitioned
+# and shared the same (vm: layer 2.46x against 2.53x alone), so a third placement would not change the story,
+# and its time went to the tuned static baseline (static_cpu2_4) in 2026-11-28_r1.
+commit 49f4c608f4c5b8acd246a771495b6ac57238059a
+env MACHINE_CONFIG=r5
+
+# 1. Fig. 5a: decode speed against expert threads (cpu_infer 2 4 6 8 all), tool none / vm 4 / build 4,
+#    static vs tool_aware; 3 measured rounds and 1 warm-up per point instead of 5 to keep the night short.
+sweep_both    | 150m | python scripts/machine_config.py config r5 configs/sweep_cores.yaml -o $JOB_DIR/sweep_cores.yaml && bash bench/sweep_cores.sh --config $JOB_DIR/sweep_cores.yaml --runs 3 --out $JOB_DIR/sweep_cores_both.csv --machine r5
+

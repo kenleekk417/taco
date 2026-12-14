@@ -1,0 +1,38 @@
+# Which shared resource slows the decoding (main) thread when a tool runs? (R3, queue 2026-12-03_r9_r3_fixes)
+# Read by bench/tool_slowdown.py, same harness as configs/tool_slowdown.yaml, with three stressors that
+# each load one resource (bench/host_stress.c) instead of real tools, and the decoding thread pinned:
+#
+#   TOOL_CORES="9 29" bash bench/tool_slowdown.sh --config configs/host_contention.yaml --levels 1 \
+#       --pin_decode 9 --reserve_sibling --keep_free 5-8,25-28 --cpu_infer 2
+#
+# Decoding on CPU 9 (R5's node 0: CPU 9's hyperthread sibling is 29). Our other threads (one expert
+# compute thread at cpu_infer 2, CUDA's) on 0-4,20-24, so a stressor meets only the decoding thread:
+#   on 9          the same logical CPU: the two take turns (core / scheduler)
+#   on 29         the other hyperthread of the same physical core (SMT: execution units, L1, L2)
+#   on 5-8,25-28  other physical cores of the socket: they share only the L3, the memory bandwidth and
+#                 the socket's turbo budget
+# and the three kinds:
+#   spin    integer work in registers, no memory: on 5-8 it moves only the clock (turbo)
+#   llc     random reads over an L3-sized buffer: fills the L3, little DRAM bandwidth
+#   stream  STREAM triad over 3 x 128 MiB per thread: DRAM bandwidth
+# So: 9 vs none = time sharing, 29 vs none = SMT, spin@5-8 = frequency, llc@5-8 = L3,
+# stream@5-8 = memory bandwidth (minus what spin@5-8 already explains).
+
+prompt: "Explain in detail how a CPU cache hierarchy works: L1, L2, L3, cache lines, associativity, replacement and write policies, with a worked example for each."
+decode_tokens: 128
+runs: 5
+warmup_runs: 1
+tool_warmup_s: 3
+cooldown_s: 2
+
+cache_size: 16
+prefetch_size: 0
+cpu_infer: 2                # one expert compute thread: the CPU experts stay small and off the stressors
+
+levels: [1]                 # --levels on the command line: 1 for CPU 9 / 29, 4,8 for 5-8,25-28
+
+# bench/host_stress must be built first: gcc -O2 -pthread -o bench/host_stress bench/host_stress.c
+tools:
+  spin: "bench/host_stress spin {n}"
+  llc: "bench/host_stress llc {n}"
+  stream: "bench/host_stress stream {n}"

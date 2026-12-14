@@ -1,0 +1,33 @@
+# 2026-11-29_r0_r1_cpu2 (R1): TACO on top of the tuned thread count. Night of 11/28, FIRST queue (r0 sorts
+# before r1), so a cut-off night still has it.
+# Why: run 3 (results/2026-11-28_r1) found static at cpu_infer 2 (one expert compute thread) ahead of
+# tool_aware at cpu_infer 8 on turn mean (107.0 against 120.8 s) and p90 (144 against 177 s) at 4 sessions,
+# and the same on wall. Fewer threads is what Observation 1 says, so TACO should start from the best thread
+# count too. The question for 5.2: does TACO add anything over static_cpu2?
+#   ta_cpu2_4        TACO, all parts, at cpu_infer 2: the one expert thread is moved off the tool's cores
+#                    (static lets make -j10 run on the expert's core), plus KV offload and cache growth.
+#   static_cpu2_4    repeats 4-6 of run 3's static_cpu2_4, the same night's reference (drift up to 3%).
+#   gpu_only_cpu2_4  the GPU side alone at cpu_infer 2 (tools share every core), to split ta_cpu2_4's gain.
+# Same trace and settings as run 3's 4-session rows: build_c_heavy, budget 6300 MiB, --cache_size 16,
+# sessions 30 s apart, 3 repeats.
+# Commit: branch fix/r1-thread-cap-small-pool (1e7dd10) = main b56d668 plus a one-line fix: the expert thread
+# count is capped at the pool size. Without it tool_aware at cpu_infer 2 fails with "n=2 outside 1..1" (run 3's
+# sweep). The fix changes nothing at cpu_infer 8. Please keep that branch until this queue has run.
+# With one compute thread the thread-aware HSS scaling is 1 (the pool never shrinks), so the cost table plays
+# no part here.
+# Expected about 3 h 50 min (run 3: static_cpu2_4 72.6 min, tool_aware_4 72.8, gpu_only_4 77.9); at most
+# 5 h 5 min (sum of the limits).
+commit 1e7dd1083cc4e41be9b605d428d165f07c933965
+env MACHINE_CONFIG=r5
+
+# 0. Preflight at cpu_infer 2: load, one tool start (thread kept at 1, moved off the tool), one KV offload.
+preflight       | 20m | python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --preflight
+
+# 1. TACO at cpu_infer 2, 4 sessions, 3 repeats.
+ta_cpu2_4       | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "tool_aware_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 2. The tuned static on the same night, repeats 4-6.
+static_cpu2_4   | 95m | for r in 4 5 6; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy static --tag "static_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+
+# 3. GPU side alone at cpu_infer 2.
+gpu_only_cpu2_4 | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --cpu_infer 2 --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --policy tool_aware --set tool_aware_cpu=false --set tool_aware_gpu=true --set overlap_copies=true --tag "gpu_only_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done

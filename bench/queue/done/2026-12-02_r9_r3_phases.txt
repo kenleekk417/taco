@@ -1,0 +1,39 @@
+# 2026-12-02_r9_r3_phases (R3): where the time of a turn goes when other sessions run tools. Night of 12/01.
+# All at 4 sessions on build_c_heavy (30 s apart, budget 6300 MiB, --cache_size 16), 3 repeats, at this
+# branch's head: main (share_tools, #134) + #108's per-turn timing + two new turn_stats groups:
+#   sched_*  the decoding thread's time on a CPU and runnable-but-waiting (/proc/thread-self/schedstat),
+#            slices, involuntary switches; proc_cpus_busy = the engine's CPUs kept busy; proc_rss_mb = the
+#            process's resident memory after each turn, so a leak shows as growth over a run (B1)
+#   ph_*     with --phase_times, the main thread's decode phases per step (src/gpu/decode_phases.py) and the
+#            per-layer percentiles (A)
+# Read with the TPOT split (turns that decode while another session runs a tool vs the others): which
+# phase grows from 197 to about 476 ms per token, and whether the extra time is waiting for a CPU
+# (time-slicing) or running slower (memory, L3, frequency).
+#   1-2. static_4, tool_aware_4 at cpu_infer 8 (the main cell; #132 has the same without A/B1)
+#   3-4. static_cpu2_4, share_cpu2_4 at cpu_infer 2: why share_tools shortens the turns (#141, #153)
+#   5-6. the same as 1-2 with every tool under nice --adjustment=19 (make_traces.py nice): does
+#        lowering the tools' priority give decoding back its CPU time?
+#   7-8. one CPU MoE layer (1 expert) timed call by call next to the trace's real tools, shared and
+#        apart (8 physical cores for the tool), as APTO Fig. 2b (bench/expert_under_tools.py)
+#   9.   Nsight Systems, 1 session: one 128-token decode each with no tool, stress-ng --vm 4 and make -j10
+#        (NVTX ranges; the load is outside the capture): GPU time against wall time, kernel and copy
+#        times with and without a tool, time per expert kernel (bench/nsys_decode.sh decode)
+#   10.  Nsight Systems, 60 s of a 2-session tool_aware run on build_c after the load: KV and expert
+#        copies against compute (bench/nsys_decode.sh timeline)
+#   The .nsys-rep files stay on the server (*.nsys-rep in .gitignore); everything in them reaches the repo as
+#   text: the nsys stats sums, the full traces gzipped, and bench/nsys_summary.py's per-range summary.
+# Expected about 9 h (78 min per driver job as #132, about 15 min per expert job, 10 min per nsys job);
+# at most 13 h 50 min.
+commit 5afefc0a396a41dcffae776db03edb0ee163dd5f
+env MACHINE_CONFIG=r5
+
+static_4       | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --phase_times --policy static --tag "phases static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+tool_aware_4   | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --phase_times --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "phases tool_aware s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+static_cpu2_4  | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 2 --phase_times --policy static --tag "phases static_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+share_cpu2_4   | 95m | for r in 1 2 3; do python -m src.driver.driver bench/traces/build_c_heavy.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 2 --phase_times --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --set overflow_tools=share_tools --tag "phases share_cpu2 s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+nice_static_4  | 95m | python bench/make_traces.py nice bench/traces/build_c_heavy.json 19 -o $JOB_DIR/build_c_heavy_nice19.json && for r in 1 2 3; do python -m src.driver.driver $JOB_DIR/build_c_heavy_nice19.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --phase_times --policy static --tag "nice19 static s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+nice_ta_4      | 95m | python bench/make_traces.py nice bench/traces/build_c_heavy.json 19 -o $JOB_DIR/build_c_heavy_nice19.json && for r in 1 2 3; do python -m src.driver.driver $JOB_DIR/build_c_heavy_nice19.json --engine hybrimoe --set gpu_mem_budget_mb=6300 --copies 4 --parallel --stagger 30 --cache_size 16 --cpu_infer 8 --phase_times --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "nice19 tool_aware s4 r$r" --log $JOB_DIR/events_r$r.jsonl || exit 1; done
+eut_shared     | 30m | cp -r bench/toy_repos/c_build $JOB_DIR/c_build && bash bench/expert_under_tools.sh --repo $JOB_DIR/c_build --csv $JOB_DIR/expert_under_tools.csv --placement shared --rounds 3
+eut_apart      | 30m | rm -rf $JOB_DIR/c_build $JOB_DIR/c_build_work && cp -r bench/toy_repos/c_build $JOB_DIR/c_build && bash bench/expert_under_tools.sh --repo $JOB_DIR/c_build --csv $JOB_DIR/expert_under_tools.csv --placement apart --tool-cores 8 --rounds 3
+nsys_decode    | 25m | cp -r bench/toy_repos/c_build $JOB_DIR/c_build_nsys && bash bench/nsys_decode.sh decode $JOB_DIR --build-dir $JOB_DIR/c_build_nsys
+nsys_timeline  | 25m | bash bench/nsys_decode.sh timeline $JOB_DIR bench/traces/build_c.json --engine hybrimoe --cpu_infer 8 --set gpu_mem_budget_mb=6300 --copies 2 --parallel --stagger 30 --cache_size 25 --policy tool_aware --set tool_aware_cpu=true --set tool_aware_gpu=true --set overlap_copies=true --tag "nsys timeline s2" --log $JOB_DIR/events_timeline.jsonl

@@ -1,0 +1,64 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.ipynb_checkpoints/
+
+# C / C++ / CUDA build
+build/
+*.o
+*.so
+*.a
+*.out
+*.ptx
+*.cubin
+*.fatbin
+CMakeCache.txt
+CMakeFiles/
+
+# Profiling output (large)
+*.nsys-rep
+*.ncu-rep
+*.qdrep
+*.sqlite
+perf.data*
+
+# Models and data (large)
+models/
+weights/
+*.safetensors
+*.bin
+*.gguf
+*.pt
+*.pth
+data/raw/
+
+# Logs (keep CSV results)
+logs/
+*.log
+
+# LaTeX
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
+paper/*.synctex.gz
+paper/*.fdb_latexmk
+paper/*.fls
+
+# Secrets and editors
+.env
+*.pem
+.DS_Store
+.vscode/
+.idea/
+
+# bench/r5_run.sh: local copies of results already published as a PR
+results/.published/
+
+# Output of the README's examples
+figures/
+runs/

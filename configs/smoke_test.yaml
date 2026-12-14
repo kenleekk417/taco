@@ -1,0 +1,21 @@
+# Weekly smoke test (issue #11, bench/smoke_test.sh): one trace, 2 sessions, all flags on.
+# Before every Saturday meeting (docs/workflow.md, "Weekly integration"). The sessions are replayed
+# by R3's driver (src/driver/driver.py).
+
+trace: bench/traces/toy_c.json          # its "repo" is copied once per session by the driver
+sessions: 2
+
+flags:                                  # passed to the driver as --set: all flags on (docs/workflow.md)
+  scheduler_policy: tool_aware
+  tool_aware_cpu: true
+  tool_aware_gpu: true
+  overlap_copies: true
+  gpu_mem_budget_mb: 6300               # the experiments' GPU budget (#58)
+
+decode_tokens: 32                       # per turn; enough to see decode, short enough for a quick run
+cpu_infer: auto                         # HybriMoE default (10), capped at the physical cores
+cache_size: 16
+prefetch_size: 0
+tool_timeout_s: 300                     # a tool that runs longer gets exit code 124
+max_load_s: 420                         # the driver is stopped after max_load_s + max_wall_s (27 min),
+max_wall_s: 1200                        # before a 30m queue job ends, so the report is still written

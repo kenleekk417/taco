@@ -1,0 +1,48 @@
+# Issue #105 (R2's point 1, R3's point 3): where does a memory-bound tool's slowdown go?
+# Read by bench/sweep.py (started through bench/sweep_decode_phases.sh).
+#
+# Background: with no expert on the CPU, `stress-ng --vm 4` still costs 18 to 24 ms per token
+# (#91). The paper says it slows the main decode thread, but that was inferred. In #91 the tool
+# was not pinned, so it shared the node's CPUs with the main thread: the rows do not separate
+# memory bandwidth from core sharing. Two measurements here:
+#   1. `tool_cores_apart: 4`: the tool on 4 physical cores of its own, the whole decode process
+#      on the others. If the slowdown stays, it is not core sharing.
+#   2. `phase_times: true`: the main thread's time per phase of a token (src/gpu/decode_phases.py),
+#      so the tool and no-tool rows show which phase grows, and `cpu_wait` shows whether a MoE
+#      layer waits for the CPU experts.
+#
+# 16 points: 2 cache sizes x 4 variants x 2 conditions. 16 slots is inside the agent runs' range
+# and has expert loads; 64 slots has none. No GPU memory budget (64 slots do not fit into 6300 MiB),
+# so these are not run-2 settings.
+
+sweep:
+  param: cache_size
+  values: [16, 64]
+
+variants:
+  static: {scheduler_policy: static, phase_times: true}                                    # unmodified HybriMoE
+  all_gpu: {scheduler_policy: static, all_experts_on_gpu: true, phase_times: true}         # no decode expert on the CPU
+  static_apart: {scheduler_policy: static, phase_times: true, tool_cores_apart: 4}
+  all_gpu_apart: {scheduler_policy: static, all_experts_on_gpu: true, phase_times: true, tool_cores_apart: 4}
+
+# Run in this order in every round. In the `_apart` variants the no-tool rows run on the same
+# decode cores as the tool rows, so each variant has its own baseline.
+conditions:
+  - {tool: none}
+  - {tool: vm, threads: 4}
+
+prompt: "Explain in detail how a CPU cache hierarchy works: L1, L2, L3, cache lines, associativity, replacement and write policies, with a worked example for each."
+decode_tokens: 128
+runs: 5
+warmup_runs: 1
+tool_warmup_s: 3
+cooldown_s: 2
+
+cache_size: 16              # swept here
+prefetch_size: 0
+cpu_infer: auto             # min(10, physical cores); configs/machines/<name>.yaml sets it per machine
+
+tools:
+  vm: "stress-ng --vm {n} --vm-bytes 1G --timeout 3600s"
+fallback_tools:
+  vm: "{python} bench/stressors.py vm {n} --bytes 1G"
