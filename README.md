@@ -44,9 +44,10 @@ Every number in the paper's evaluation comes from one server:
 | OS and driver | Ubuntu 20.04.6 LTS (Linux 5.15), NVIDIA driver 580.95.05 |
 | Machine config | `configs/machines/r5.yaml` |
 
-As the paper says, the expert-cache hit rates (`results/2026-11-22_r2_hit_rate.csv`) and the default
-CPU cost table (`src/cpu/cost_table.json`) were measured on a development workstation, `devbox`
-(`configs/machines/devbox.yaml`). The hit rate does not depend on the machine.
+As the paper says, the expert-cache hit rates (`results/2026-11-22_r2_hit_rate.csv`, made by
+`bench/hit_rate.py`) and the default CPU cost table (`src/cpu/cost_table.json`) were measured on a
+development workstation, `devbox` (`configs/machines/devbox.yaml`). The hit rate does not depend on
+the machine.
 
 ## Software
 

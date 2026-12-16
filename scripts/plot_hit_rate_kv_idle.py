@@ -7,7 +7,7 @@
 
 Two panels, both of unmodified HybriMoE (`static`):
 (a) decode hit rate of the GPU expert cache against `--cache_size`, from a hit-rate CSV
-    (roles/R2-gpu/notes/hit_rate.py: hits and lookups per layer, summed over the layers). The hit
+    (bench/hit_rate.py: hits and lookups per layer, summed over the layers). The hit
     rate does not depend on the machine. The gray band marks the cache sizes of the agent runs.
 (b) for 1, 2 and 4 sessions, the share of a run's wall time during which 0, 1, 2, ... sessions
     have a tool running, from the driver's event logs (the job folders given as arguments, one

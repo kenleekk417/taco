@@ -490,7 +490,7 @@ class HybrimoeGpuSide(GpuSide):
     # ---- status -----------------------------------------------------------
 
     def _install_counters(self) -> list:
-        """Count hits like roles/R2-gpu/notes/hit_rate.py: a lookup = one expert a MoE layer
+        """Count hits like bench/hit_rate.py: a lookup = one expert a MoE layer
         needs in a decode step; a hit = it is in the GPU cache when the layer starts.
         Returns the [hits, lookups] list. The cache is wrapped once: a second HybrimoeGpuSide
         on the same cache (several in one sweep process) shares the list."""
